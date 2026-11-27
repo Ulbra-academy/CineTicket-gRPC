@@ -1,6 +1,6 @@
+repos/
 target/
-.idea/
-*.iml
-.vscode/
-*.log
-.env
+CONTEXTO.md
+CLAUDE.local.md
+ctx.json
+.ctx/

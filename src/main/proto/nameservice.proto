@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package cineticket;
+
+option java_package = "cineticket.grpc";
+option java_multiple_files = true;
+
+// Serviço de Nomes: diz ONDE estão os servidores.
+service NameService {
+  rpc RegisterServer   (ServerInfo) returns (RegisterReply);
+  rpc UnregisterServer (ServerInfo) returns (RegisterReply);
+  rpc GetServers       (Empty)      returns (ServerList);
+}
+
+message Empty {}
+
+message ServerInfo {
+  string host = 1;
+  int32  port = 2;
+}
+
+message RegisterReply {
+  bool ok = 1;
+}
+
+message ServerList {
+  repeated ServerInfo servers = 1;
+}

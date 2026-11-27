@@ -1,0 +1,36 @@
+# Status: CineTicket gRPC
+
+Situação em 27/11/2026. Status: **pronto para a apresentação parcial**. A demonstração completa e a entrega são em 04/12.
+
+## Onde estamos
+
+- Os 4 módulos de `docs/modulos.md` estão implementados com testes: 52 rodam, nenhum falha e 4 são pulados (Redis).
+- O sistema foi executado com processos reais em 27/11. Funcionaram as demonstrações D1 a D9 e D11 de `docs/requisitos.md`; falta só a D10 (Redis).
+- Há scripts de demonstração em `scripts/`, o README com as instruções de execução, os diagramas (`docs/diagramas.md` e `docs/diagramas.html`) e o roteiro da apresentação (`docs/apresentacao.md`).
+
+## Pendências
+
+| # | Pendência | Responsável | Desde |
+|---|---|---|---|
+| 1 | O Redis não está disponível nesta máquina: o Docker Desktop não inicia sem o WSL2. Os 4 testes do `RedisSeatRepositoryTest` e a demonstração D10 (`--redis`) nunca rodaram. Para resolver: `wsl --install` (como administrador, depois reiniciar) e `docker run -d --name cineticket-redis -p 6379:6379 redis:7` | Danilo Fernandes | 27/11/2026 |
+| 2 | `CinemaServer.encerrar()` não chama `RedisSeatRepository.fechar()` | Danilo Fernandes | 27/11/2026 |
+| 3 | `CinemaClient` tem 163 linhas, acima da meta de cerca de 150 (P3). Dá para separar o menu numa classe própria | Danilo Fernandes | 27/11/2026 |
+| 4 | Não há teste dedicado para `UNAVAILABLE` no cliente; só `DEADLINE_EXCEEDED` é testado | Danilo Fernandes | 27/11/2026 |
+| 5 | `ConcurrencyTester.tentarReservar` repete a chamada de reserva do `CinemaClient` | Danilo Fernandes | 27/11/2026 |
+| 6 | O servidor falso dos testes do cliente (`ServidorFalso`) não confere se o assento existe. Foi por isso que o defeito do `Z1` passou despercebido | Danilo Fernandes | 27/11/2026 |
+| 7 | Os diagramas não foram conferidos visualmente; abrir `docs/diagramas-explicados.html` e corrigir o que não desenhar. Gerar PNG automaticamente (mermaid-cli com Chrome) foi bloqueado pelo modo automático | Danilo Fernandes | 27/11/2026 |
+| 8 | Criar o repositório no GitHub e enviar o código até 04/12. O Git foi adiado por decisão do usuário | Danilo Fernandes | 27/11/2026 |
+| 9 | Um servidor que cai sem avisar continua na lista do Serviço de Nomes, porque não há heartbeat. O Health Check cobre esse caso; avaliar se vale mencionar ou melhorar | Danilo Fernandes | 27/11/2026 |
+
+## Próximo passo
+
+- Hoje: apresentar seguindo `docs/apresentacao.md`.
+- Até 04/12: resolver o Redis (pendência 1) e rodar a demonstração D10. Depois, os ajustes das pendências 2 a 6 e a entrega no GitHub.
+
+## Últimas entregas
+
+As 3 mais recentes ficam aqui. As anteriores vão para `legado/status_completo_<dd-mm-aaaa>.md`.
+
+- 27/11/2026: execução real das demonstrações, scripts `.bat`, README, diagramas e roteiro de apresentação. Corrigido o teste de concorrência, que usava assentos inexistentes (`Z1`, `T1..Tn`).
+- 27/11/2026: 4 módulos implementados com testes (Maven Wrapper, `.proto`, nameservice, server, client e extras).
+- 27/11/2026: requisitos do projeto (`docs/requisitos.md`).

@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagramas: CineTicket gRPC</title>
+<style>
+body{margin:0;padding:24px 16px;background:#fff;color:#1f2328;font-family:Segoe UI,system-ui,sans-serif;line-height:1.5}
+main{max-width:1100px;margin:0 auto} h1{font-size:1.6rem} h2{font-size:1.2rem;margin:0 0 12px}
+section{background:#f6f8fa;border:1px solid #d0d7de;border-radius:10px;padding:16px 20px;margin:0 0 24px;overflow-x:auto}
+pre.mermaid{background:#fff;border-radius:6px;padding:8px;margin:0 0 12px;text-align:center}
+code{background:#eaeef2;padding:1px 5px;border-radius:4px;font-size:.9em}
+@media print{section{page-break-inside:avoid}}
+</style></head><body><main>
+<h1>Diagramas: CineTicket gRPC</h1>
+<p>Situação em 27/11/2026. Diagramas em Mermaid: o GitHub desenha direto; para ver no navegador, abra <code>docs/diagramas.html</code>.</p>
+<p><em>Precisa de internet para carregar o Mermaid. Para salvar em PDF: Ctrl+P.</em></p>
+<section><h2>1. Arquitetura (componentes e portas)</h2>
+<pre class="mermaid">flowchart LR
+    subgraph CLI[&quot;Cliente gRPC — CinemaClient&quot;]
+        NSC[&quot;NameServiceClient&lt;br/&gt;(descobre servidores)&quot;]
+        LB[&quot;LoadBalancer&lt;br/&gt;round-robin + Health.Check&lt;br/&gt;(deadline 2 s)&quot;]
+        SC1[&quot;ServerConnection&lt;br/&gt;localhost:50051&quot;]
+        SC2[&quot;ServerConnection&lt;br/&gt;localhost:50052&quot;]
+        NSC --&gt; LB
+        LB --&gt; SC1
+        LB --&gt; SC2
+    end
+
+    NS[&quot;Serviço de Nomes&lt;br/&gt;NameServiceServer :50050&lt;br/&gt;ServerRegistry (synchronized)&quot;]
+
+    subgraph CLUSTER[&quot;Cluster de servidores&quot;]
+        subgraph I1[&quot;CinemaServer :50051&quot;]
+            H1[&quot;Health&lt;br/&gt;SERVING / NOT_SERVING&quot;]
+            C1[&quot;CinemaServiceImpl&quot;]
+            R1[(&quot;LocalSeatRepository&lt;br/&gt;synchronized&quot;)]
+            C1 --&gt; R1
+        end
+        subgraph I2[&quot;CinemaServer :50052&quot;]
+            H2[&quot;Health&lt;br/&gt;SERVING / NOT_SERVING&quot;]
+            C2[&quot;CinemaServiceImpl&quot;]
+            R2[(&quot;LocalSeatRepository&lt;br/&gt;synchronized&quot;)]
+            C2 --&gt; R2
+        end
+    end
+
+    REDIS[(&quot;Redis :6379&lt;br/&gt;SET NX — bônus&quot;)]
+
+    I1 -- &quot;1. RegisterServer&quot; --&gt; NS
+    I2 -- &quot;1. RegisterServer&quot; --&gt; NS
+    NSC -- &quot;2. GetServers&quot; --&gt; NS
+    SC1 -- &quot;3. Health.Check / 4. ReservarAssento&quot; --&gt; I1
+    SC2 -- &quot;3. Health.Check / 4. ReservarAssento&quot; --&gt; I2
+    C1 -. &quot;--redis (opcional)&quot; .-&gt; REDIS
+    C2 -. &quot;--redis (opcional)&quot; .-&gt; REDIS
+</pre>
+</section>
+<section><h2>2. Inicialização: registro e descoberta</h2>
+<pre class="mermaid">sequenceDiagram
+    autonumber
+    participant S1 as CinemaServer :50051
+    participant S2 as CinemaServer :50052
+    participant NS as Serviço de Nomes :50050
+    participant C as CinemaClient
+
+    S1-&gt;&gt;NS: RegisterServer(localhost, 50051)
+    NS--&gt;&gt;S1: ok
+    S2-&gt;&gt;NS: RegisterServer(localhost, 50052)
+    NS--&gt;&gt;S2: ok
+    C-&gt;&gt;NS: GetServers() [deadline 2 s]
+    NS--&gt;&gt;C: [localhost:50051, localhost:50052]
+    Note over C: cria 1 ManagedChannel + stubs por servidor&lt;br/&gt;(uma única vez, reutilizados)
+</pre>
+</section>
+<section><h2>3. Uma reserva: round-robin + health check + deadline</h2>
+<pre class="mermaid">sequenceDiagram
+    autonumber
+    participant C as CinemaClient
+    participant LB as LoadBalancer
+    participant S as Servidor escolhido
+
+    C-&gt;&gt;LB: proximoServidorSaudavel()
+    LB-&gt;&gt;LB: avancarIndice() — synchronized (só o índice)
+    LB-&gt;&gt;S: Health.Check [deadline 2 s] — fora do lock
+    alt SERVING
+        S--&gt;&gt;LB: SERVING
+        LB--&gt;&gt;C: servidor
+        C-&gt;&gt;S: ReservarAssento(sessao, A1, cliente) [deadline 2 s]
+        S-&gt;&gt;S: repositorio.reservar() — synchronized
+        S--&gt;&gt;C: sucesso + &quot;localhost:5005x&quot; + total
+    else NOT_SERVING, erro ou deadline
+        S--&gt;&gt;LB: falha
+        LB-&gt;&gt;LB: tenta o próximo da lista
+    else nenhum saudável
+        LB--&gt;&gt;C: null
+        C-&gt;&gt;C: &quot;Nenhum servidor saudável disponível&quot;
+    end
+</pre>
+</section>
+<section><h2>4. Lógica do <code>LoadBalancer.proximoServidorSaudavel()</code></h2>
+<pre class="mermaid">flowchart TD
+    A([início]) --&gt; B{&quot;tentou todos&lt;br/&gt;os servidores?&quot;}
+    B -- sim --&gt; Z([&quot;devolve null&lt;br/&gt;→ nenhum saudável&quot;])
+    B -- não --&gt; C[&quot;i = avancarIndice()&lt;br/&gt;&lt;b&gt;synchronized&lt;/b&gt;: índice = (índice+1) % n&quot;]
+    C --&gt; D[&quot;Health.Check(servidor i)&lt;br/&gt;deadline 2 s — &lt;b&gt;fora do lock&lt;/b&gt;&quot;]
+    D --&gt; E{resposta}
+    E -- SERVING --&gt; F([devolve servidor i])
+    E -- &quot;NOT_SERVING&quot; --&gt; G[&quot;log: pulado (NOT_SERVING)&quot;]
+    E -- &quot;DEADLINE_EXCEEDED /&lt;br/&gt;UNAVAILABLE&quot; --&gt; G2[&quot;log: pulado (motivo)&quot;]
+    G --&gt; B
+    G2 --&gt; B
+</pre>
+</section>
+<section><h2>5. Concorrência: estado local × estado global</h2>
+<pre class="mermaid">flowchart TB
+    subgraph LOCAL[&quot;Modo local (padrão)&quot;]
+        direction LR
+        T1[&quot;thread 1&quot;] &amp; T2[&quot;thread 2&quot;] &amp; T3[&quot;thread N&quot;] --&gt; SY[&quot;synchronized&lt;br/&gt;reservar()&quot;]
+        SY --&gt; M1[(&quot;HashMap da&lt;br/&gt;instância 50051&quot;)]
+        TB[&quot;threads da&lt;br/&gt;instância 50052&quot;] --&gt; SY2[&quot;synchronized&quot;] --&gt; M2[(&quot;HashMap da&lt;br/&gt;instância 50052&quot;)]
+        NOTE1[&quot;Dentro da instância: só 1 thread reserva A1.&lt;br/&gt;Entre instâncias: A1 pode ser reservado 1 vez EM CADA&lt;br/&gt;(cada processo tem sua própria memória).&quot;]
+    end
+    subgraph GLOBAL[&quot;Modo --redis (bônus)&quot;]
+        direction LR
+        X1[&quot;instância 50051&quot;] --&gt; RS[(&quot;Redis&lt;br/&gt;SET assento:sessao:A1 cliente NX&quot;)]
+        X2[&quot;instância 50052&quot;] --&gt; RS
+        NOTE2[&quot;SET NX é atômico no Redis:&lt;br/&gt;só o primeiro grava; A1 é reservado&lt;br/&gt;1 vez no cluster inteiro.&quot;]
+    end
+</pre>
+</section>
+<section><h2>6. Tratamento de falhas (demonstrações D4–D7)</h2>
+<pre class="mermaid">stateDiagram-v2
+    [*] --&gt; SERVING: servidor sobe e se registra
+    SERVING --&gt; NOT_SERVING: comando &quot;off&quot;
+    NOT_SERVING --&gt; SERVING: comando &quot;on&quot;
+    SERVING --&gt; Lento: comando &quot;lento&quot; (sleep 3 s)
+    Lento --&gt; SERVING: comando &quot;normal&quot;
+    SERVING --&gt; Fora: &quot;sair&quot; (remove do Serviço de Nomes) ou queda
+    NOT_SERVING --&gt; Fora
+    Fora --&gt; [*]
+
+    note right of NOT_SERVING: cliente pula (Health.Check)
+    note right of Lento: cliente recebe DEADLINE_EXCEEDED e segue
+    note right of Fora: cliente recebe UNAVAILABLE e pula
+</pre>
+</section>
+<section><h2>7. Classes por pacote</h2>
+<pre class="mermaid">classDiagram
+    direction LR
+    namespace nameservice {
+        class NameServiceServer {
+            +main(args)
+        }
+        class NameServiceImpl {
+            +registerServer()
+            +unregisterServer()
+            +getServers()
+        }
+        class ServerRegistry {
+            +registrar() synchronized
+            +remover() synchronized
+            +listar() synchronized
+        }
+    }
+    namespace server {
+        class CinemaServer {
+            +main(args)
+            +iniciar()
+            +encerrar()
+        }
+        class CinemaServiceImpl {
+            +reservarAssento()
+            +listarAssentos()
+            +setLento()
+        }
+        class SeatRepository {
+            &lt;&lt;interface&gt;&gt;
+            +reservar()
+            +listarReservados()
+            +totalReservas()
+        }
+        class LocalSeatRepository {
+            synchronized
+        }
+        class RedisSeatRepository {
+            SET NX
+        }
+        class NameServiceRegistrar {
+            +registrar()
+            +remover()
+        }
+        class ServerConsole {
+            +executar(comando)
+        }
+        class Sala {
+            +todosOsAssentos()
+            +existe()
+        }
+    }
+    namespace client {
+        class CinemaClient {
+            +main(args)
+            +reservar()
+            +listarAssentos()
+        }
+        class LoadBalancer {
+            -avancarIndice() synchronized
+            +proximoServidorSaudavel()
+        }
+        class ServerConnection {
+            +nome()
+            +cinema()
+            +saude()
+        }
+        class NameServiceClient {
+            +buscarServidores()
+        }
+        class ConcurrencyTester {
+            +testarMesmoAssento()
+            +testarAssentosDiferentes()
+        }
+        class AutoBalancedClient {
+            +main(args) extra
+        }
+        class NameServiceResolver {
+            extra
+        }
+    }
+    NameServiceServer --&gt; NameServiceImpl
+    NameServiceImpl --&gt; ServerRegistry
+    CinemaServer --&gt; CinemaServiceImpl
+    CinemaServer --&gt; NameServiceRegistrar
+    CinemaServer --&gt; ServerConsole
+    CinemaServiceImpl --&gt; SeatRepository
+    CinemaServiceImpl --&gt; Sala
+    SeatRepository &lt;|.. LocalSeatRepository
+    SeatRepository &lt;|.. RedisSeatRepository
+    CinemaClient --&gt; LoadBalancer
+    CinemaClient --&gt; NameServiceClient
+    CinemaClient --&gt; ConcurrencyTester
+    LoadBalancer --&gt; ServerConnection
+    AutoBalancedClient --&gt; NameServiceResolver
+</pre>
+</section>
+</main>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";
+mermaid.initialize({startOnLoad: true, theme: "default"});
+</script></body></html>

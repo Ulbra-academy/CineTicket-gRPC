@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagramas explicados: CineTicket gRPC</title>
+<style>
+body{margin:0;padding:24px 16px;background:#fff;color:#1f2328;font-family:Segoe UI,system-ui,sans-serif;line-height:1.5}
+main{max-width:1100px;margin:0 auto} h1{font-size:1.6rem} h2{font-size:1.2rem;margin:0 0 12px}
+section{background:#f6f8fa;border:1px solid #d0d7de;border-radius:10px;padding:16px 20px;margin:0 0 24px;overflow-x:auto}
+pre.mermaid{background:#fff;border-radius:6px;padding:8px;margin:0 0 12px;text-align:center}
+code{background:#eaeef2;padding:1px 5px;border-radius:4px;font-size:.9em}
+@media print{section{page-break-inside:avoid}}
+</style></head><body><main>
+<h1>Diagramas explicados: CineTicket gRPC</h1>
+<p>Situação em 27/11/2026. Cada diagrama vem com o que ele mostra, como ler, o que falar na apresentação e onde está no código. Os diagramas sem explicação ficam em <code>docs/diagramas.md</code>; versão para o navegador: <code>docs/diagramas-explicados.html</code>.</p>
+<p><strong>Sequência sugerida na apresentação:</strong> 1 (visão geral) → 2 (subida) → 3 e 4 (reserva e balanceamento) → 5 (concorrência) → 6 (falhas) → 7 (código).</p>
+<p><em>Precisa de internet para carregar o Mermaid. Para salvar em PDF: Ctrl+P.</em></p>
+<section><h2>1. Arquitetura (componentes e portas)</h2>
+<pre class="mermaid">flowchart LR
+    subgraph CLI[&quot;Cliente gRPC — CinemaClient&quot;]
+        NSC[&quot;NameServiceClient&lt;br/&gt;(descobre servidores)&quot;]
+        LB[&quot;LoadBalancer&lt;br/&gt;round-robin + Health.Check&lt;br/&gt;(deadline 2 s)&quot;]
+        SC1[&quot;ServerConnection&lt;br/&gt;localhost:50051&quot;]
+        SC2[&quot;ServerConnection&lt;br/&gt;localhost:50052&quot;]
+        NSC --&gt; LB
+        LB --&gt; SC1
+        LB --&gt; SC2
+    end
+
+    NS[&quot;Serviço de Nomes&lt;br/&gt;NameServiceServer :50050&lt;br/&gt;ServerRegistry (synchronized)&quot;]
+
+    subgraph CLUSTER[&quot;Cluster de servidores&quot;]
+        subgraph I1[&quot;CinemaServer :50051&quot;]
+            H1[&quot;Health&lt;br/&gt;SERVING / NOT_SERVING&quot;]
+            C1[&quot;CinemaServiceImpl&quot;]
+            R1[(&quot;LocalSeatRepository&lt;br/&gt;synchronized&quot;)]
+            C1 --&gt; R1
+        end
+        subgraph I2[&quot;CinemaServer :50052&quot;]
+            H2[&quot;Health&lt;br/&gt;SERVING / NOT_SERVING&quot;]
+            C2[&quot;CinemaServiceImpl&quot;]
+            R2[(&quot;LocalSeatRepository&lt;br/&gt;synchronized&quot;)]
+            C2 --&gt; R2
+        end
+    end
+
+    REDIS[(&quot;Redis :6379&lt;br/&gt;SET NX — bônus&quot;)]
+
+    I1 -- &quot;1. RegisterServer&quot; --&gt; NS
+    I2 -- &quot;1. RegisterServer&quot; --&gt; NS
+    NSC -- &quot;2. GetServers&quot; --&gt; NS
+    SC1 -- &quot;3. Health.Check / 4. ReservarAssento&quot; --&gt; I1
+    SC2 -- &quot;3. Health.Check / 4. ReservarAssento&quot; --&gt; I2
+    C1 -. &quot;--redis (opcional)&quot; .-&gt; REDIS
+    C2 -. &quot;--redis (opcional)&quot; .-&gt; REDIS
+</pre>
+<p><strong>O que mostra:</strong> as três peças do sistema e como elas conversam: o <strong>cliente</strong>, o <strong>Serviço de Nomes</strong> e o <strong>cluster de servidores</strong> (duas instâncias do mesmo programa, em portas diferentes). Embaixo aparece o <strong>Redis</strong>, que é opcional (bônus).</p>
+<p><strong>Como ler:</strong></p>
+<ul>
+<li>As setas numeradas seguem a ordem do enunciado: <strong>1.</strong> cada servidor se registra (<code>RegisterServer</code>); <strong>2.</strong> o cliente pede a lista (<code>GetServers</code>); <strong>3.</strong> antes de cada chamada, o cliente consulta a saúde (<code>Health.Check</code>); <strong>4.</strong> só então envia a reserva (<code>ReservarAssento</code>).</li>
+<li>Dentro do cliente, o <code>NameServiceClient</code> descobre os servidores, o <code>LoadBalancer</code> escolhe um, e cada <code>ServerConnection</code> guarda o canal gRPC de um servidor.</li>
+<li>Dentro de cada instância, o serviço de saúde (<code>Health</code>) e o serviço de negócio (<code>CinemaServiceImpl</code>) rodam lado a lado; os assentos ficam no <code>LocalSeatRepository</code>, protegido por <code>synchronized</code>.</li>
+<li>A linha tracejada até o Redis indica o modo <code>--redis</code>, em que as instâncias deixam de usar a memória local.</li>
+</ul>
+<p><strong>Para a apresentação:</strong> cada componente tem uma pergunta só. O <strong>Serviço de Nomes</strong> diz <strong>onde</strong> estão os servidores, o <strong>Health Check</strong> diz <strong>quais</strong> estão saudáveis, e o <strong>round-robin</strong> decide <strong>para qual</strong> vai cada chamada. Nenhuma porta de servidor está escrita no código do cliente: ele só conhece o Serviço de Nomes (<code>localhost:50050</code>).</p>
+<p><strong>No código:</strong> <code>nameservice/NameServiceServer.java</code>, <code>server/CinemaServer.java</code>, <code>client/CinemaClient.java</code>.</p></section>
+<section><h2>2. Inicialização: registro e descoberta</h2>
+<pre class="mermaid">sequenceDiagram
+    autonumber
+    participant S1 as CinemaServer :50051
+    participant S2 as CinemaServer :50052
+    participant NS as Serviço de Nomes :50050
+    participant C as CinemaClient
+
+    S1-&gt;&gt;NS: RegisterServer(localhost, 50051)
+    NS--&gt;&gt;S1: ok
+    S2-&gt;&gt;NS: RegisterServer(localhost, 50052)
+    NS--&gt;&gt;S2: ok
+    C-&gt;&gt;NS: GetServers() [deadline 2 s]
+    NS--&gt;&gt;C: [localhost:50051, localhost:50052]
+    Note over C: cria 1 ManagedChannel + stubs por servidor&lt;br/&gt;(uma única vez, reutilizados)
+</pre>
+<p><strong>O que mostra:</strong> o que acontece quando o sistema sobe, antes de qualquer reserva.</p>
+<p><strong>Como ler (de cima para baixo, no tempo):</strong></p>
+<ul>
+<li>Passos 1 a 4: cada instância, ao iniciar, chama <code>RegisterServer</code> informando host e porta, e recebe <code>ok</code>. O Serviço de Nomes guarda isso numa lista em memória (<code>ServerRegistry</code>).</li>
+<li>Passos 5 e 6: o cliente chama <code>GetServers</code> (com deadline de 2 s) e recebe a lista <code>[localhost:50051, localhost:50052]</code>.</li>
+<li>A nota final é importante: o cliente cria <strong>um <code>ManagedChannel</code> por servidor, uma única vez</strong>, e reaproveita esse canal em todas as chamadas, como o enunciado pede.</li>
+</ul>
+<p><strong>Para a apresentação:</strong></p>
+<ul>
+<li>A lista do <code>ServerRegistry</code> também é um recurso compartilhado: vários servidores podem se registrar ao mesmo tempo, por isso <code>registrar</code>, <code>remover</code> e <code>listar</code> são <code>synchronized</code>.</li>
+<li>Quando o servidor recebe o comando <code>sair</code>, ele chama <code>UnregisterServer</code> e sai da lista. Se o processo cair sem avisar, o registro fica, mas o Health Check (diagrama 6) impede que o cliente use esse servidor.</li>
+<li>Uma instância que sobe depois do cliente aparece com a opção <code>2</code> do menu (atualizar lista).</li>
+</ul>
+<p><strong>No código:</strong> <code>server/NameServiceRegistrar.java</code>, <code>nameservice/ServerRegistry.java</code>, <code>client/NameServiceClient.java</code>.</p></section>
+<section><h2>3. Uma reserva: round-robin + health check + deadline</h2>
+<pre class="mermaid">sequenceDiagram
+    autonumber
+    participant C as CinemaClient
+    participant LB as LoadBalancer
+    participant S as Servidor escolhido
+
+    C-&gt;&gt;LB: proximoServidorSaudavel()
+    LB-&gt;&gt;LB: avancarIndice() — synchronized (só o índice)
+    LB-&gt;&gt;S: Health.Check [deadline 2 s] — fora do lock
+    alt SERVING
+        S--&gt;&gt;LB: SERVING
+        LB--&gt;&gt;C: servidor
+        C-&gt;&gt;S: ReservarAssento(sessao, A1, cliente) [deadline 2 s]
+        S-&gt;&gt;S: repositorio.reservar() — synchronized
+        S--&gt;&gt;C: sucesso + &quot;localhost:5005x&quot; + total
+    else NOT_SERVING, erro ou deadline
+        S--&gt;&gt;LB: falha
+        LB-&gt;&gt;LB: tenta o próximo da lista
+    else nenhum saudável
+        LB--&gt;&gt;C: null
+        C-&gt;&gt;C: &quot;Nenhum servidor saudável disponível&quot;
+    end
+</pre>
+<p><strong>O que mostra:</strong> o caminho completo de <strong>uma</strong> reserva, do clique no menu até a resposta.</p>
+<p><strong>Como ler:</strong></p>
+<ul>
+<li>O cliente pede ao <code>LoadBalancer</code> o próximo servidor saudável.</li>
+<li>O <code>LoadBalancer</code> avança o índice do rodízio (<code>avancarIndice()</code>, a única parte <code>synchronized</code>) e consulta a saúde daquele servidor com deadline de 2 s.</li>
+<li>O bloco <code>alt</code> mostra os três desfechos possíveis:</li>
+<ul>
+<li><strong>SERVING:</strong> a reserva é enviada (também com deadline de 2 s); no servidor, <code>reservar()</code> é <code>synchronized</code>; a resposta volta com o nome da instância que atendeu e o total de reservas.</li>
+<li><strong>NOT_SERVING, erro ou deadline:</strong> o servidor é pulado e o próximo da lista é testado.</li>
+<li><strong>Nenhum saudável:</strong> o cliente mostra &quot;Nenhum servidor saudável disponível&quot; e continua funcionando.</li>
+</ul>
+</ul>
+<p><strong>Para a apresentação:</strong> existem <strong>duas</strong> regiões críticas diferentes: o índice do rodízio no <strong>cliente</strong> (várias threads do cliente pedem o próximo servidor) e o mapa de assentos no <strong>servidor</strong> (várias requisições chegam ao mesmo tempo). Cada uma tem seu <code>synchronized</code>, e nenhum deles envolve chamada de rede.</p>
+<p><strong>No código:</strong> <code>client/LoadBalancer.java</code>, <code>client/CinemaClient.java</code> (método <code>reservar</code>), <code>server/CinemaServiceImpl.java</code>.</p></section>
+<section><h2>4. Lógica do <code>LoadBalancer.proximoServidorSaudavel()</code></h2>
+<pre class="mermaid">flowchart TD
+    A([início]) --&gt; B{&quot;tentou todos&lt;br/&gt;os servidores?&quot;}
+    B -- sim --&gt; Z([&quot;devolve null&lt;br/&gt;→ nenhum saudável&quot;])
+    B -- não --&gt; C[&quot;i = avancarIndice()&lt;br/&gt;&lt;b&gt;synchronized&lt;/b&gt;: índice = (índice+1) % n&quot;]
+    C --&gt; D[&quot;Health.Check(servidor i)&lt;br/&gt;deadline 2 s — &lt;b&gt;fora do lock&lt;/b&gt;&quot;]
+    D --&gt; E{resposta}
+    E -- SERVING --&gt; F([devolve servidor i])
+    E -- &quot;NOT_SERVING&quot; --&gt; G[&quot;log: pulado (NOT_SERVING)&quot;]
+    E -- &quot;DEADLINE_EXCEEDED /&lt;br/&gt;UNAVAILABLE&quot; --&gt; G2[&quot;log: pulado (motivo)&quot;]
+    G --&gt; B
+    G2 --&gt; B
+</pre>
+<p><strong>O que mostra:</strong> a lógica do método mais importante do cliente, <code>proximoServidorSaudavel()</code>, que junta round-robin e health check.</p>
+<p><strong>Como ler:</strong></p>
+<ul>
+<li>O laço tenta no máximo <strong>n</strong> servidores (n = tamanho da lista), para nunca ficar girando para sempre.</li>
+<li>A cada volta: avança o índice circular <code>índice = (índice + 1) % n</code> dentro do <code>synchronized</code> e, <strong>fora do lock</strong>, faz o <code>Health.Check</code>.</li>
+<li>Se a resposta for <code>SERVING</code>, devolve o servidor. Se for <code>NOT_SERVING</code>, <code>DEADLINE_EXCEEDED</code> ou <code>UNAVAILABLE</code>, registra no log o motivo e tenta o próximo.</li>
+<li>Se todos falharem, devolve <code>null</code>, e quem chamou avisa o usuário.</li>
+</ul>
+<p><strong>Para a apresentação:</strong> a pergunta clássica é <em>por que o <code>Health.Check</code> não está dentro do <code>synchronized</code>?</em> Porque é uma chamada de rede que pode levar até 2 s; se ficasse dentro do lock, todas as threads do cliente esperariam umas pelas outras, e as requisições seriam atendidas uma de cada vez. O lock protege só o que é realmente compartilhado: o índice. Essa estrutura é a mesma do exemplo do enunciado (seção 3.5).</p>
+<p><strong>No código:</strong> <code>client/LoadBalancer.java</code> (<code>avancarIndice</code>, <code>proximoServidorSaudavel</code>, <code>motivoDeNaoEstarSaudavel</code>).</p></section>
+<section><h2>5. Concorrência: estado local × estado global</h2>
+<pre class="mermaid">flowchart TB
+    subgraph LOCAL[&quot;Modo local (padrão)&quot;]
+        direction LR
+        T1[&quot;thread 1&quot;] &amp; T2[&quot;thread 2&quot;] &amp; T3[&quot;thread N&quot;] --&gt; SY[&quot;synchronized&lt;br/&gt;reservar()&quot;]
+        SY --&gt; M1[(&quot;HashMap da&lt;br/&gt;instância 50051&quot;)]
+        TB[&quot;threads da&lt;br/&gt;instância 50052&quot;] --&gt; SY2[&quot;synchronized&quot;] --&gt; M2[(&quot;HashMap da&lt;br/&gt;instância 50052&quot;)]
+        NOTE1[&quot;Dentro da instância: só 1 thread reserva A1.&lt;br/&gt;Entre instâncias: A1 pode ser reservado 1 vez EM CADA&lt;br/&gt;(cada processo tem sua própria memória).&quot;]
+    end
+    subgraph GLOBAL[&quot;Modo --redis (bônus)&quot;]
+        direction LR
+        X1[&quot;instância 50051&quot;] --&gt; RS[(&quot;Redis&lt;br/&gt;SET assento:sessao:A1 cliente NX&quot;)]
+        X2[&quot;instância 50052&quot;] --&gt; RS
+        NOTE2[&quot;SET NX é atômico no Redis:&lt;br/&gt;só o primeiro grava; A1 é reservado&lt;br/&gt;1 vez no cluster inteiro.&quot;]
+    end
+</pre>
+<p><strong>O que mostra:</strong> a diferença entre proteger o recurso <strong>dentro de uma instância</strong> (obrigatório) e <strong>entre instâncias</strong> (bônus).</p>
+<p><strong>Como ler:</strong></p>
+<ul>
+<li><strong>Modo local (padrão):</strong> várias threads de uma instância chamam <code>reservar()</code>. O <code>synchronized</code> garante que &quot;ver se está livre e gravar&quot; aconteça como uma operação só, então dentro de uma instância o assento A1 é reservado uma única vez. Mas a instância 50052 tem <strong>outro</strong> <code>HashMap</code>, em <strong>outro</strong> processo: lá A1 também está livre.</li>
+<li><strong>Modo <code>--redis</code> (bônus):</strong> as duas instâncias gravam no mesmo Redis com <code>SET assento:sessao:A1 cliente NX</code> (grava só se a chave não existir). O Redis executa um comando por vez, então só o primeiro consegue: A1 é reservado uma vez no cluster inteiro.</li>
+</ul>
+<p><strong>Para a apresentação:</strong></p>
+<ul>
+<li>No teste de concorrência do menu (opção <code>6</code>, 20 threads no assento A1), o resultado em modo local é <strong>2 conseguiram, 18 falharam</strong>: uma reserva em cada instância. Isso não é erro, é a demonstração de que cada instância tem sua própria memória (D9).</li>
+<li>O <code>synchronized</code> vale só para threads da <strong>mesma JVM</strong>. Dois processos têm dois locks independentes; para coordenar processos é preciso algo de fora, compartilhado, como o Redis.</li>
+<li>Quais dados precisariam ser compartilhados? O mapa de assentos de cada sessão e o contador de reservas.</li>
+</ul>
+<p><strong>No código:</strong> <code>server/LocalSeatRepository.java</code>, <code>server/RedisSeatRepository.java</code> (comentário no topo), <code>client/ConcurrencyTester.java</code>.</p></section>
+<section><h2>6. Tratamento de falhas (demonstrações D4–D7)</h2>
+<pre class="mermaid">stateDiagram-v2
+    [*] --&gt; SERVING: servidor sobe e se registra
+    SERVING --&gt; NOT_SERVING: comando &quot;off&quot;
+    NOT_SERVING --&gt; SERVING: comando &quot;on&quot;
+    SERVING --&gt; Lento: comando &quot;lento&quot; (sleep 3 s)
+    Lento --&gt; SERVING: comando &quot;normal&quot;
+    SERVING --&gt; Fora: &quot;sair&quot; (remove do Serviço de Nomes) ou queda
+    NOT_SERVING --&gt; Fora
+    Fora --&gt; [*]
+
+    note right of NOT_SERVING: cliente pula (Health.Check)
+    note right of Lento: cliente recebe DEADLINE_EXCEEDED e segue
+    note right of Fora: cliente recebe UNAVAILABLE e pula
+</pre>
+<p><strong>O que mostra:</strong> os estados por que um servidor passa e como o cliente reage a cada um. É o mapa das demonstrações de falha.</p>
+<p><strong>Como ler:</strong></p>
+<ul>
+<li><strong>SERVING:</strong> estado normal, depois de subir e se registrar.</li>
+<li><strong>NOT_SERVING:</strong> comando <code>off</code> no console do servidor. O processo continua no ar, mas o Health Check responde que não deve receber tráfego, e o cliente o pula. O comando <code>on</code> volta para SERVING e o servidor retorna ao rodízio (D4).</li>
+<li><strong>Lento:</strong> comando <code>lento</code>. Cada chamada demora 3 s, mais que o deadline de 2 s, e o cliente recebe <code>DEADLINE_EXCEEDED</code>, mostra a mensagem e segue (D7). O comando <code>normal</code> desliga.</li>
+<li><strong>Fora:</strong> <code>sair</code> (encerramento limpo, que remove o registro) ou queda do processo. O cliente recebe <code>UNAVAILABLE</code> no Health Check e pula o servidor (D5). Se todos estiverem fora ou NOT_SERVING: &quot;Nenhum servidor saudável disponível&quot; (D6).</li>
+</ul>
+<p><strong>Para a apresentação:</strong> depois de um <code>DEADLINE_EXCEEDED</code>, a reserva <strong>pode ter acontecido</strong> no servidor: o deadline faz o cliente parar de esperar, mas não desfaz o que o servidor já fez (dá para ver no log do servidor). É uma boa observação sobre sistemas distribuídos: timeout não é o mesmo que falha.</p>
+<p><strong>No código:</strong> <code>server/ServerConsole.java</code> (comandos), <code>server/CinemaServiceImpl.java</code> (modo lento), <code>client/CinemaClient.java</code> (<code>descreverErro</code>).</p></section>
+<section><h2>7. Classes por pacote</h2>
+<pre class="mermaid">classDiagram
+    direction LR
+    namespace nameservice {
+        class NameServiceServer {
+            +main(args)
+        }
+        class NameServiceImpl {
+            +registerServer()
+            +unregisterServer()
+            +getServers()
+        }
+        class ServerRegistry {
+            +registrar() synchronized
+            +remover() synchronized
+            +listar() synchronized
+        }
+    }
+    namespace server {
+        class CinemaServer {
+            +main(args)
+            +iniciar()
+            +encerrar()
+        }
+        class CinemaServiceImpl {
+            +reservarAssento()
+            +listarAssentos()
+            +setLento()
+        }
+        class SeatRepository {
+            &lt;&lt;interface&gt;&gt;
+            +reservar()
+            +listarReservados()
+            +totalReservas()
+        }
+        class LocalSeatRepository {
+            synchronized
+        }
+        class RedisSeatRepository {
+            SET NX
+        }
+        class NameServiceRegistrar {
+            +registrar()
+            +remover()
+        }
+        class ServerConsole {
+            +executar(comando)
+        }
+        class Sala {
+            +todosOsAssentos()
+            +existe()
+        }
+    }
+    namespace client {
+        class CinemaClient {
+            +main(args)
+            +reservar()
+            +listarAssentos()
+        }
+        class LoadBalancer {
+            -avancarIndice() synchronized
+            +proximoServidorSaudavel()
+        }
+        class ServerConnection {
+            +nome()
+            +cinema()
+            +saude()
+        }
+        class NameServiceClient {
+            +buscarServidores()
+        }
+        class ConcurrencyTester {
+            +testarMesmoAssento()
+            +testarAssentosDiferentes()
+        }
+        class AutoBalancedClient {
+            +main(args) extra
+        }
+        class NameServiceResolver {
+            extra
+        }
+    }
+    NameServiceServer --&gt; NameServiceImpl
+    NameServiceImpl --&gt; ServerRegistry
+    CinemaServer --&gt; CinemaServiceImpl
+    CinemaServer --&gt; NameServiceRegistrar
+    CinemaServer --&gt; ServerConsole
+    CinemaServiceImpl --&gt; SeatRepository
+    CinemaServiceImpl --&gt; Sala
+    SeatRepository &lt;|.. LocalSeatRepository
+    SeatRepository &lt;|.. RedisSeatRepository
+    CinemaClient --&gt; LoadBalancer
+    CinemaClient --&gt; NameServiceClient
+    CinemaClient --&gt; ConcurrencyTester
+    LoadBalancer --&gt; ServerConnection
+    AutoBalancedClient --&gt; NameServiceResolver
+</pre>
+<p><strong>O que mostra:</strong> todas as classes do projeto, separadas pelos três pacotes (<code>nameservice</code>, <code>server</code>, <code>client</code>), e quem usa quem.</p>
+<p><strong>Como ler:</strong></p>
+<ul>
+<li><strong><code>nameservice</code>:</strong> <code>NameServiceServer</code> (o <code>main</code>) sobe o <code>NameServiceImpl</code> (as chamadas gRPC), que guarda os dados no <code>ServerRegistry</code>.</li>
+<li><strong><code>server</code>:</strong> <code>CinemaServer</code> (o <code>main</code>) monta tudo: o <code>CinemaServiceImpl</code> (reservas), o <code>NameServiceRegistrar</code> (registro no Serviço de Nomes) e o <code>ServerConsole</code> (comandos <code>off</code>/<code>on</code>/<code>lento</code>). O <code>CinemaServiceImpl</code> depende da <strong>interface</strong> <code>SeatRepository</code>, que tem duas implementações: <code>LocalSeatRepository</code> (memória) e <code>RedisSeatRepository</code> (Redis). A <code>Sala</code> define os assentos válidos (A1 a E8).</li>
+<li><strong><code>client</code>:</strong> <code>CinemaClient</code> (o <code>main</code> com o menu) usa o <code>NameServiceClient</code> para descobrir servidores, o <code>LoadBalancer</code> para escolher, cada <code>ServerConnection</code> para falar com um servidor, e o <code>ConcurrencyTester</code> para o teste com várias threads. O <code>AutoBalancedClient</code> e o <code>NameServiceResolver</code> são o extra, com balanceamento automático do gRPC.</li>
+</ul>
+<p><strong>Para a apresentação:</strong> cada classe tem uma responsabilidade só, e o nome diz qual é. A interface <code>SeatRepository</code> é o que permite trocar memória local por Redis com um único argumento (<code>--redis</code>), sem mudar o serviço. Os contratos entre cliente e servidor ficam nos arquivos <code>.proto</code> (<code>src/main/proto/</code>), de onde o gRPC gera as classes do pacote <code>cineticket.grpc</code>.</p>
+<p><strong>Nos testes:</strong> cada pacote tem testes em <code>src/test/java/</code> (52 no total), que usam servidores gRPC dentro do próprio processo (<code>InProcessServerBuilder</code>), sem precisar abrir portas.</p></section>
+</main>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";
+mermaid.initialize({startOnLoad: true, theme: "default"});
+</script></body></html>

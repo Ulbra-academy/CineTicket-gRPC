@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package cineticket;
+
+option java_package = "cineticket.grpc";
+option java_multiple_files = true;
+
+// Serviço de negócio: reserva de assentos de uma sessão de cinema.
+service CinemaService {
+  rpc ReservarAssento (ReservaRequest) returns (ReservaReply);
+  rpc ListarAssentos  (SessaoRequest)  returns (AssentosReply);
+}
+
+message ReservaRequest {
+  string sessao  = 1;  // ex.: "sessao-1"
+  string assento = 2;  // ex.: "A1"
+  string cliente = 3;  // ex.: "cliente-3"
+}
+
+message ReservaReply {
+  bool   sucesso        = 1;
+  string mensagem       = 2;
+  string servidor       = 3;  // instância que atendeu, ex.: "localhost:50051"
+  int32  total_reservas = 4;  // reservas feitas até agora (na instância ou no cluster)
+}
+
+message SessaoRequest {
+  string sessao = 1;
+}
+
+message AssentosReply {
+  map<string, string> assentos = 1;  // assento -> "LIVRE" ou o cliente que reservou
+  string servidor = 2;
+}
