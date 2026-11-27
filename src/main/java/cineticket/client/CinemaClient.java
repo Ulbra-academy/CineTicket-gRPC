@@ -10,7 +10,6 @@ import io.grpc.StatusRuntimeException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Scanner;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 
@@ -87,80 +86,36 @@ public class CinemaClient {
         return new LoadBalancer(conexoes);
     }
 
-    private void listarServidores() {
-        System.out.println("Servidores conhecidos:");
+    /** Texto com os servidores conhecidos, um por linha. */
+    public String descreverServidores() {
+        String texto = "Servidores conhecidos:";
         for (ServerConnection servidor : balanceador.servidores()) {
-            System.out.println("  " + servidor.nome());
+            texto += "\n  " + servidor.nome();
         }
+        return texto;
     }
 
     /** "Atualizar lista": fecha os canais antigos e cria novos. */
-    private void atualizarLista(NameServiceClient nomes) {
+    public void atualizarLista(NameServiceClient nomes) {
         balanceador.fechar();
         balanceador = criarBalanceador(nomes.buscarServidores());
-        listarServidores();
     }
 
-    private void enviarSeguidas(Scanner teclado) {
-        System.out.print("Quantas reservas? ");
-        int quantidade = Integer.parseInt(teclado.nextLine().trim());
-        for (int i = 1; i <= quantidade; i++) {
-            System.out.println(reservar(SESSAO, ConcurrencyTester.assento(i - 1), "cliente-seq-" + i));
-        }
+    public LoadBalancer balanceador() {
+        return balanceador;
     }
 
-    private void testarConcorrencia(Scanner teclado) {
-        System.out.print("Quantas threads? ");
-        int threads = Integer.parseInt(teclado.nextLine().trim());
-        ConcurrencyTester testador = new ConcurrencyTester(balanceador);
-        // Sessão nova a cada teste, para a sala começar vazia.
-        String sessao = "teste-" + System.currentTimeMillis();
-        testador.testarMesmoAssento(sessao, "A1", threads);
-        testador.testarAssentosDiferentes(sessao + "-b", threads);
-    }
-
-    private void menu(NameServiceClient nomes) {
-        Scanner teclado = new Scanner(System.in);
-        String opcao = "";
-        while (!opcao.equals("0")) {
-            System.out.println("\n1 listar servidores | 2 atualizar lista | 3 reservar assento | "
-                    + "4 ver assentos | 5 enviar N reservas | 6 teste de concorrência | 0 sair");
-            opcao = teclado.nextLine().trim();
-            try {
-                executarOpcao(opcao, teclado, nomes);
-            } catch (NumberFormatException e) {
-                System.out.println("Digite um número válido.");
-            }
-        }
-    }
-
-    private void executarOpcao(String opcao, Scanner teclado, NameServiceClient nomes) {
-        if (opcao.equals("1")) {
-            listarServidores();
-        } else if (opcao.equals("2")) {
-            atualizarLista(nomes);
-        } else if (opcao.equals("3")) {
-            System.out.print("Assento (ex.: A1): ");
-            String assento = teclado.nextLine().trim();
-            System.out.print("Seu nome de cliente: ");
-            String cliente = teclado.nextLine().trim();
-            System.out.println(reservar(SESSAO, assento, cliente));
-        } else if (opcao.equals("4")) {
-            System.out.println(listarAssentos(SESSAO));
-        } else if (opcao.equals("5")) {
-            enviarSeguidas(teclado);
-        } else if (opcao.equals("6")) {
-            testarConcorrencia(teclado);
-        }
+    public void fechar() {
+        balanceador.fechar();
     }
 
     public static void main(String[] args) {
         String enderecoNomes = args.length > 0 ? args[0] : "localhost:50050";
         NameServiceClient nomes = new NameServiceClient(enderecoNomes);
         CinemaClient cliente = new CinemaClient(criarBalanceador(nomes.buscarServidores()));
-        cliente.listarServidores();
-        cliente.menu(nomes);
-        cliente.balanceador.fechar();
+        System.out.println(cliente.descreverServidores());
+        new ClientMenu(cliente, nomes).executar();
+        cliente.fechar();
         nomes.fechar();
     }
 }

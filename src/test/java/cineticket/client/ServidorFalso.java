@@ -7,6 +7,7 @@ import cineticket.grpc.ReservaRequest;
 import cineticket.grpc.SessaoRequest;
 import io.grpc.ManagedChannel;
 import io.grpc.Server;
+import io.grpc.Status;
 import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
 import io.grpc.protobuf.services.HealthStatusManager;
@@ -24,6 +25,8 @@ public class ServidorFalso {
     public final String nome;
     public final HealthStatusManager saude = new HealthStatusManager();
     public volatile long demoraMs = 0;
+    /** Se não for null, as chamadas de negócio falham com este status (a saúde continua SERVING). */
+    public volatile Status erro = null;
     private final Server servidor;
     private final ManagedChannel canal;
     private final Set<String> ocupados = new HashSet<String>();
@@ -59,6 +62,10 @@ public class ServidorFalso {
     private class CinemaFalso extends CinemaServiceGrpc.CinemaServiceImplBase {
         @Override
         public void reservarAssento(ReservaRequest pedido, StreamObserver<ReservaReply> resposta) {
+            if (erro != null) {
+                resposta.onError(erro.asRuntimeException());
+                return;
+            }
             dormir();
             boolean ok = ocupar(pedido.getAssento());
             resposta.onNext(ReservaReply.newBuilder().setSucesso(ok)
@@ -69,6 +76,10 @@ public class ServidorFalso {
 
         @Override
         public void listarAssentos(SessaoRequest pedido, StreamObserver<AssentosReply> resposta) {
+            if (erro != null) {
+                resposta.onError(erro.asRuntimeException());
+                return;
+            }
             resposta.onNext(AssentosReply.newBuilder().setServidor(nome)
                     .putAssentos("A1", "LIVRE").putAssentos("A2", "cliente-9").build());
             resposta.onCompleted();

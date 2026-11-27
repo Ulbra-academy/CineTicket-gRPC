@@ -71,6 +71,7 @@ public class RedisSeatRepository implements SeatRepository {
     }
 
     /** Fecha as conexões com o Redis. */
+    @Override
     public void fechar() {
         redis.close();
     }

@@ -3,6 +3,7 @@ package cineticket.client;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.grpc.Status;
 import io.grpc.health.v1.HealthCheckResponse.ServingStatus;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +58,16 @@ class CinemaClientTest {
         servidorA.demoraMs = 3000;
         String tela = cliente.reservar("sessao-1", "A1", "cliente-1");
         assertTrue(tela.contains("DEADLINE_EXCEEDED"));
+    }
+
+    @Test
+    void servidorSaudavelMasIndisponivelViraMensagemUnavailable() {
+        servidorB.saude.setStatus("", ServingStatus.NOT_SERVING);
+        servidorA.erro = Status.UNAVAILABLE;
+        String reserva = cliente.reservar("sessao-1", "A1", "cliente-1");
+        assertTrue(reserva.contains("UNAVAILABLE"));
+        assertTrue(reserva.contains("cc-A"));
+        assertTrue(cliente.listarAssentos("sessao-1").contains("UNAVAILABLE"));
     }
 
     @Test

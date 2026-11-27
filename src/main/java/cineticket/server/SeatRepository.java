@@ -19,4 +19,8 @@ public interface SeatRepository {
 
     /** Quantas reservas já foram feitas com sucesso. */
     int totalReservas();
+
+    /** Libera recursos (conexões). Padrão: nada a fazer; o Redis sobrescreve. */
+    default void fechar() {
+    }
 }

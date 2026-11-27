@@ -15,10 +15,12 @@ public class CinemaServer {
     private final int porta;
     private final Server servidor;
     private final NameServiceRegistrar registrar;
+    private final SeatRepository repositorio;
     private boolean encerrado = false;
 
     public CinemaServer(int porta, SeatRepository repositorio, String enderecoNomes) {
         this.porta = porta;
+        this.repositorio = repositorio;
         HealthStatusManager saude = new HealthStatusManager();
         saude.setStatus("", ServingStatus.SERVING);
         CinemaServiceImpl servico = new CinemaServiceImpl(repositorio, "localhost:" + porta);
@@ -51,6 +53,7 @@ public class CinemaServer {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        repositorio.fechar();
         System.out.println("[" + porta + "] Servidor encerrado");
     }
 
