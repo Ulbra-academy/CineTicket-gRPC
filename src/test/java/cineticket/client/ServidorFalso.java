@@ -5,6 +5,7 @@ import cineticket.grpc.CinemaServiceGrpc;
 import cineticket.grpc.ReservaReply;
 import cineticket.grpc.ReservaRequest;
 import cineticket.grpc.SessaoRequest;
+import cineticket.server.Sala;
 import io.grpc.ManagedChannel;
 import io.grpc.Server;
 import io.grpc.Status;
@@ -55,8 +56,17 @@ public class ServidorFalso {
         servidor.shutdownNow();
     }
 
-    private synchronized boolean ocupar(String assento) {
-        return ocupados.add(assento);
+    /** Tenta ocupar e lê o total no MESMO bloco synchronized, para o número ser coerente. */
+    private synchronized Tentativa ocupar(String assento) {
+        boolean ok = ocupados.add(assento);
+        return new Tentativa(ok, ocupados.size());
+    }
+
+    private record Tentativa(boolean ok, int total) {
+    }
+
+    private synchronized int totalReservas() {
+        return ocupados.size();
     }
 
     private class CinemaFalso extends CinemaServiceGrpc.CinemaServiceImplBase {
@@ -67,10 +77,18 @@ public class ServidorFalso {
                 return;
             }
             dormir();
-            boolean ok = ocupar(pedido.getAssento());
-            resposta.onNext(ReservaReply.newBuilder().setSucesso(ok)
-                    .setMensagem(ok ? "RESERVADO " + pedido.getAssento() : "OCUPADO " + pedido.getAssento())
-                    .setServidor(nome).setTotalReservas(ocupados.size()).build());
+            String assento = pedido.getAssento();
+            if (!Sala.existe(assento)) {
+                resposta.onNext(ReservaReply.newBuilder().setSucesso(false)
+                        .setMensagem("INEXISTENTE " + assento)
+                        .setServidor(nome).setTotalReservas(totalReservas()).build());
+                resposta.onCompleted();
+                return;
+            }
+            Tentativa tentativa = ocupar(assento);
+            resposta.onNext(ReservaReply.newBuilder().setSucesso(tentativa.ok())
+                    .setMensagem(tentativa.ok() ? "RESERVADO " + assento : "OCUPADO " + assento)
+                    .setServidor(nome).setTotalReservas(tentativa.total()).build());
             resposta.onCompleted();
         }
 

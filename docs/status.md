@@ -1,38 +1,46 @@
 # Status: CineTicket gRPC
 
-Situação em 27/11/2026. Status: **pronto para a apresentação parcial**. A demonstração completa e a entrega são em 04/12.
+Situação em 04/12/2026. Status: **PRONTO PARA ENTREGA** (falta enviar ao GitHub). A entrega é em 04/12.
 
 ## Onde estamos
 
-- Os 4 módulos de `docs/modulos.md` estão implementados com testes: 53 rodam e nenhum falha ou é pulado (com Redis no ar em `localhost:6379`).
-- O sistema foi executado com processos reais em 27/11. Em 27/11 (Linux, `scripts/demo-linux.sh`) funcionaram todas as demonstrações D1 a D11 de `docs/requisitos.md`, incluindo a D10 (Redis: o mesmo assento reservado uma só vez no cluster).
-- Há scripts de demonstração em `scripts/`, o README com as instruções de execução, os diagramas (`docs/diagramas.md` e `docs/diagramas.html`) e o roteiro da apresentação (`docs/apresentacao.md`).
+- Os 5 módulos de `docs/modulos.md` estão implementados com testes. `./mvnw -B test` em 04/12 (Linux, Redis no ar): **75 testes, 0 falhas, 1 pulado**. O pulado é o `InterfaceIntegracaoTest`, que só roda com `-Dinterface.integracao=true` (precisa de tela e Redis); rodado à parte, passou (1/1, 43 s).
+- Implementados e testados: Redis com script Lua (`SET NX` + `INCR` juntos), `UNAVAILABLE` com Redis fora do ar (falhar fechado), reserva abandonada por deadline não gravada (`DESISTIU`), `ResultadoReserva`/`VerificadorDeVendas`/`reservarDetalhado`, veredito na opção `6` do menu, `ClusterConcorrenciaTest`.
+- `scripts/demo-linux.sh` executado de novo em 04/12 (Linux): D1–D11 funcionaram. D8/D9 em modo local: A1 vendido 2x e veredito `VENDA DUPLA`; D10 com `--redis`: 1 venda em 50 threads.
+- **Modo local vende uma vez por instância, por design (D9).** O `synchronized` só vale dentro de uma JVM. Para o cluster, use `--redis`.
+- **Interface Swing (EX3)** revisada em 04/12: tema escuro (Nimbus do JDK, sem dependência nova), barras de controles em várias linhas (antes, "Disparar", "Adicionar", "Atualizar lista" e "Atualizar" ficavam cortados), janela com mínimo de 1200x800, log sem as linhas `LISTOU` do refresh periódico nem `pulado:` repetido (`FiltroLog`), sem prefixo duplicado (`[50051] [50051]`).
+- **O que foi testado na interface (04/12, Linux/Wayland, DISPLAY :0):** o `InterfaceIntegracaoTest` abre a janela real, sobe processos reais (nomes, 50051, 50052, 50053) e aciona os botões com `doClick()` na EDT. Passou em: modo Redis com `Disparar` → 1 venda e veredito `OK`; `6 seguidas` alternando 50051/50052; visão fixa da 50052; `Reservar selecionado` (E8); `off`/`on` (NOT_SERVING e pulado); `lento`/`normal` (`DEADLINE_EXCEEDED` e `DESISTIU`); troca para modo Local e `Disparar` → 2 vendas de servidores diferentes e `VENDA DUPLA`; `sair` + `Adicionar` 50052; `Adicionar` 50053; `Atualizar lista`; `Derrubar` 50053 (pulado `UNAVAILABLE`); nenhum botão cortado a 1200x800; nenhum `LISTOU` no log; fechar a janela (WINDOW_CLOSING) encerra todos os processos filhos e libera as portas 50050–50053. Capturas da janela (PNG) conferidas visualmente.
+- **O que não foi testado na interface:** cliques com o mouse de verdade (sem xdotool/Robot utilizável no Wayland; os botões foram acionados por `doClick`, que roda o mesmo código); captura da tela inteira (o `import` falhou no Wayland); a interface aberta por `scripts/interface-linux.sh --redis` subiu o cluster e foi encerrada por SIGTERM (shutdown hook: nada sobrou), não pelo botão de fechar. **Nada foi executado em Windows** (nem `.bat`, nem WSL).
+- Windows: o caminho recomendado é o WSL2, documentado em `docs/windows-wsl.md` (JDK 21, Redis via Docker Desktop ou apt, clone em `~`, WSLg/VcXsrv); os passos próprios do Windows estão marcados como não validados.
+- Antes de testar ou demonstrar o Redis: `docker start cineticket-redis`.
+
+## Defeitos e limites conhecidos
+
+- No modo Redis, a `sessao-1` da grade de assentos fica gravada entre execuções (assentos continuam vermelhos). Para começar limpo: `docker exec cineticket-redis redis-cli FLUSHALL`. O painel Concorrência usa sessão nova a cada disparo e não é afetado.
+- "Aplicar modo" reinicia todas as portas da tabela, inclusive um servidor derrubado ou encerrado com `sair` (ele volta a rodar).
+- O filtro vale só para o painel de log; o terminal que abriu a interface continua recebendo todas as linhas, inclusive `LISTOU`.
+- No tamanho mínimo, a tabela de chamadas do painel Concorrência mostra poucas linhas de cada vez (tem rolagem).
+- `demo-linux.sh`: o título da fase D8 diz "só 1 vence", mas no modo local o resultado esperado e obtido é 2 (um por instância).
 
 ## Pendências
 
 | # | Pendência | Responsável | Desde |
 |---|---|---|---|
-| 1 | ~~Redis indisponível~~ Resolvido em 27/11: container `cineticket-redis` (`docker run -d --name cineticket-redis -p 6379:6379 --memory 128m redis:7`); testes de Redis e D10 passaram | Danilo Fernandes | 27/11/2026 |
-| 2 | ~~`CinemaServer.encerrar()` não fechava o Redis~~ Resolvido em 27/11: `SeatRepository.fechar()` (padrão vazio) é chamado ao encerrar | Danilo Fernandes | 27/11/2026 |
-| 3 | ~~`CinemaClient` com 163 linhas~~ Resolvido em 27/11: menu movido para `ClientMenu`; `CinemaClient` tem 121 linhas | Danilo Fernandes | 27/11/2026 |
-| 4 | ~~Sem teste de `UNAVAILABLE`~~ Resolvido em 27/11: `servidorSaudavelMasIndisponivelViraMensagemUnavailable` (o `ServidorFalso` ganhou o campo `erro`) | Danilo Fernandes | 27/11/2026 |
-| 5 | `ConcurrencyTester.tentarReservar` repete a chamada de reserva do `CinemaClient` | Danilo Fernandes | 27/11/2026 |
-| 6 | O servidor falso dos testes do cliente (`ServidorFalso`) não confere se o assento existe. Foi por isso que o defeito do `Z1` passou despercebido | Danilo Fernandes | 27/11/2026 |
-| 7 | Os diagramas não foram conferidos visualmente; abrir `docs/diagramas-explicados.html` e corrigir o que não desenhar. Gerar PNG automaticamente (mermaid-cli com Chrome) foi bloqueado pelo modo automático | Danilo Fernandes | 27/11/2026 |
-| 8 | Repositório criado em `Ulbra-academy/CineTicket-gRPC` e código enviado em 27/11. Falta só a entrega final até 04/12 | Danilo Fernandes | 27/11/2026 |
+| 7 | Os diagramas não foram conferidos visualmente; abrir `docs/diagramas-explicados.html` e corrigir o que não desenhar (inclui o diagrama 8). Gerar PNG automaticamente (mermaid-cli com Chrome) foi bloqueado pelo modo automático | Danilo Fernandes | 27/11/2026 |
+| 8 | Repositório em `Ulbra-academy/CineTicket-gRPC`. Falta commitar e enviar a rodada de 04/12 (entrega final) | Danilo Fernandes | 27/11/2026 |
 | 9 | Um servidor que cai sem avisar continua na lista do Serviço de Nomes, porque não há heartbeat. O Health Check cobre esse caso; avaliar se vale mencionar ou melhorar | Danilo Fernandes | 27/11/2026 |
+| 10 | Validar no PC Windows: WSL2 pelo `docs/windows-wsl.md` (testes, `demo-linux.sh`, interface com WSLg) e, se for usar, os `.bat` nativos com a interface nova | Danilo Fernandes | 04/12/2026 |
+
+Pendências 1 a 4 resolvidas em 27/11; 5 e 6 resolvidas em 04/12 (`ConcurrencyTester` usa `reservarDetalhado` e guarda os resultados; `ServidorFalso` valida o assento e lê `size()` dentro do lock).
 
 ## Próximo passo
 
-- Hoje: apresentar seguindo `docs/apresentacao.md`.
-- Até 04/12: resolver o Redis (pendência 1) e rodar a demonstração D10. Depois, os ajustes das pendências 2 a 6 e a entrega no GitHub.
+- No PC Windows: seguir `docs/windows-wsl.md`, rodar `./mvnw -B test` e a interface; depois commitar e enviar ao GitHub (pendência 8).
 
 ## Últimas entregas
 
 As 3 mais recentes ficam aqui. As anteriores vão para `legado/status_completo_<dd-mm-aaaa>.md`.
 
+- 04/12/2026: interface Swing (tema escuro, controles sem corte, log filtrado) testada com processos reais pelo `InterfaceIntegracaoTest`; correção da venda dupla e ajustes do Redis implementados; guia `docs/windows-wsl.md`; 75 testes, 0 falhas, 1 pulado; D1–D11 de novo em Linux.
 - 27/11/2026: pendências 2, 3 e 4 resolvidas (fechar do Redis, `ClientMenu`, teste de `UNAVAILABLE`); 53 testes passando.
 - 27/11/2026: Redis em Docker, testes 52/52 e demonstrações D1 a D11 em Linux; repositório no GitHub.
-- 27/11/2026: execução real das demonstrações, scripts `.bat`, README, diagramas e roteiro de apresentação. Corrigido o teste de concorrência, que usava assentos inexistentes (`Z1`, `T1..Tn`).
-- 27/11/2026: 4 módulos implementados com testes (Maven Wrapper, `.proto`, nameservice, server, client e extras).
-- 27/11/2026: requisitos do projeto (`docs/requisitos.md`).

@@ -5,6 +5,8 @@ import cineticket.grpc.CinemaServiceGrpc;
 import cineticket.grpc.ReservaReply;
 import cineticket.grpc.ReservaRequest;
 import cineticket.grpc.SessaoRequest;
+import io.grpc.Context;
+import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import java.util.Map;
 
@@ -42,21 +44,36 @@ public class CinemaServiceImpl extends CinemaServiceGrpc.CinemaServiceImplBase {
     public void reservarAssento(ReservaRequest pedido, StreamObserver<ReservaReply> resposta) {
         esperarSeLento();
         String assento = pedido.getAssento();
-        boolean sucesso = false;
-        String mensagem;
-        if (!Sala.existe(assento)) {
-            mensagem = "Assento " + assento + " não existe";
-            System.out.println(prefixoLog + " INEXISTENTE " + assento);
-        } else if (repositorio.reservar(pedido.getSessao(), assento, pedido.getCliente())) {
-            sucesso = true;
-            mensagem = "Assento " + assento + " reservado";
-            System.out.println(prefixoLog + " RESERVADO " + assento + " para " + pedido.getCliente());
-        } else {
-            mensagem = "Assento " + assento + " já está ocupado";
-            System.out.println(prefixoLog + " OCUPADO " + assento);
+        // Se o cliente desistiu (deadline estourado) enquanto esperávamos, não grava a reserva:
+        // senão ficaria um assento "fantasma" que o cliente nem sabe que comprou.
+        if (Context.current().isCancelled()) {
+            System.out.println(prefixoLog + " DESISTIU " + assento + " (deadline do cliente)");
+            resposta.onError(Status.CANCELLED.withDescription("cliente desistiu (deadline)").asRuntimeException());
+            return;
         }
-        resposta.onNext(montarResposta(sucesso, mensagem));
-        resposta.onCompleted();
+        try {
+            boolean sucesso = false;
+            String mensagem;
+            if (!Sala.existe(assento)) {
+                mensagem = "Assento " + assento + " não existe";
+                System.out.println(prefixoLog + " INEXISTENTE " + assento);
+            } else if (repositorio.reservar(pedido.getSessao(), assento, pedido.getCliente())) {
+                sucesso = true;
+                mensagem = "Assento " + assento + " reservado";
+                System.out.println(prefixoLog + " RESERVADO " + assento + " para " + pedido.getCliente());
+            } else {
+                mensagem = "Assento " + assento + " já está ocupado";
+                System.out.println(prefixoLog + " OCUPADO " + assento);
+            }
+            ReservaReply reply = montarResposta(sucesso, mensagem);
+            resposta.onNext(reply);
+            resposta.onCompleted();
+        } catch (RuntimeException e) {
+            // Falha fechado: sem o estado central não dá para garantir venda única,
+            // então não respondemos "sucesso" nem gravamos localmente.
+            System.out.println(prefixoLog + " ESTADO CENTRAL INDISPONÍVEL: " + e.getMessage());
+            resposta.onError(Status.UNAVAILABLE.withDescription("estado central indisponível").asRuntimeException());
+        }
     }
 
     @Override

@@ -33,8 +33,15 @@ public class LoadBalancer {
 
     /** Devolve o próximo servidor saudável, ou null se nenhum estiver. */
     public ServerConnection proximoServidorSaudavel() {
+        // Uma única avançada do índice por chamada: se cada tentativa avançasse o índice,
+        // outra thread poderia "roubar" a posição entre as tentativas e esta thread só
+        // revisitaria o servidor fora do ar, devolvendo null com um servidor saudável.
+        if (servidores.isEmpty()) {
+            return null;
+        }
+        int inicio = avancarIndice();
         for (int tentativa = 0; tentativa < servidores.size(); tentativa++) {
-            ServerConnection candidato = servidores.get(avancarIndice());
+            ServerConnection candidato = servidores.get((inicio + tentativa) % servidores.size());
             // O Health.Check (rede, até 2 s) fica FORA do synchronized para não travar as outras threads.
             String motivo = motivoDeNaoEstarSaudavel(candidato);
             if (motivo == null) {

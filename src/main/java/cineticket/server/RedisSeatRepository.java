@@ -1,11 +1,11 @@
 package cineticket.server;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import redis.clients.jedis.JedisPooled;
 import redis.clients.jedis.params.ScanParams;
-import redis.clients.jedis.params.SetParams;
 import redis.clients.jedis.resps.ScanResult;
 
 /**
@@ -31,16 +31,24 @@ public class RedisSeatRepository implements SeatRepository {
         this.redis = new JedisPooled(host, porta);
     }
 
+    /**
+     * Grava a reserva e soma o contador numa única operação atômica no Redis.
+     *
+     * Por que um script Lua e não SET NX + INCR separados? Eram dois comandos: uma queda
+     * (ou outro processo) entre eles deixaria o contador errado. O Redis executa um script
+     * inteiro sem intercalar outros comandos, então ou o assento e o contador são gravados
+     * juntos, ou nada é gravado. O SET ... NX continua garantindo que só uma instância
+     * consiga o assento; o INCR só roda quando o SET funcionou.
+     */
+    private static final String SCRIPT_RESERVAR =
+            "if redis.call('SET', KEYS[1], ARGV[1], 'NX') then "
+            + "redis.call('INCR', KEYS[2]) return 1 end return 0";
+
     @Override
     public boolean reservar(String sessao, String assento, String cliente) {
         String chave = PREFIXO + sessao + ":" + assento;
-        String resposta = redis.set(chave, cliente, SetParams.setParams().nx());
-        boolean conseguiu = (resposta != null);
-        if (conseguiu) {
-            // Só conta quando a reserva deu certo.
-            redis.incr(CONTADOR);
-        }
-        return conseguiu;
+        Object resposta = redis.eval(SCRIPT_RESERVAR, List.of(chave, CONTADOR), List.of(cliente));
+        return Long.valueOf(1).equals(resposta);
     }
 
     @Override

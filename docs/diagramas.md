@@ -1,6 +1,6 @@
 # Diagramas: CineTicket gRPC
 
-Situação em 27/11/2026. Diagramas em Mermaid: o GitHub desenha direto; para ver no navegador, abra `docs/diagramas.html`.
+Situação em 04/12/2026. Diagramas em Mermaid: o GitHub desenha direto; para ver no navegador, abra `docs/diagramas.html`.
 
 ## 1. Arquitetura (componentes e portas)
 
@@ -241,4 +241,29 @@ classDiagram
     CinemaClient --> ConcurrencyTester
     LoadBalancer --> ServerConnection
     AutoBalancedClient --> NameServiceResolver
+```
+
+## 8. Zona crítica no cluster: estado central com `SET NX` atômico
+
+```mermaid
+flowchart LR
+    CLI["Cliente gRPC<br/>round-robin + Health.Check"]
+
+    subgraph CLUSTER["Cluster de servidores"]
+        A["Servidor A<br/>localhost:50051"]
+        B["Servidor B<br/>localhost:50052"]
+    end
+
+    subgraph CENTRAL["Estado central — Redis :6379 (modo --redis)"]
+        LUA["Script Lua (uma operação só):<br/>SET assento:sessao:A1 cliente NX<br/>se gravou: INCR reservas:total"]
+        K[("assento:sessao:A1 = cliente-7<br/>reservas:total")]
+        LUA --> K
+    end
+
+    CLI -- "ReservarAssento A1" --> A
+    CLI -- "ReservarAssento A1" --> B
+    A -- "zona crítica" --> LUA
+    B -- "zona crítica" --> LUA
+    A -. "modo local: HashMap próprio<br/>(synchronized só nesta JVM)" .-> LA[("memória do A")]
+    B -. "modo local: HashMap próprio<br/>(synchronized só nesta JVM)" .-> LB[("memória do B")]
 ```

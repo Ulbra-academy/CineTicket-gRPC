@@ -10,7 +10,7 @@ code{background:#eaeef2;padding:1px 5px;border-radius:4px;font-size:.9em}
 @media print{section{page-break-inside:avoid}}
 </style></head><body><main>
 <h1>Diagramas: CineTicket gRPC</h1>
-<p>Situação em 27/11/2026. Diagramas em Mermaid: o GitHub desenha direto; para ver no navegador, abra <code>docs/diagramas.html</code>.</p>
+<p>Situação em 04/12/2026. Diagramas em Mermaid: o GitHub desenha direto; para ver no navegador, abra <code>docs/diagramas.html</code>.</p>
 <p><em>Precisa de internet para carregar o Mermaid. Para salvar em PDF: Ctrl+P.</em></p>
 <section><h2>1. Arquitetura (componentes e portas)</h2>
 <pre class="mermaid">flowchart LR
@@ -237,6 +237,29 @@ code{background:#eaeef2;padding:1px 5px;border-radius:4px;font-size:.9em}
     CinemaClient --&gt; ConcurrencyTester
     LoadBalancer --&gt; ServerConnection
     AutoBalancedClient --&gt; NameServiceResolver
+</pre>
+</section>
+<section><h2>8. Zona crítica no cluster: estado central com <code>SET NX</code> atômico</h2>
+<pre class="mermaid">flowchart LR
+    CLI[&quot;Cliente gRPC&lt;br/&gt;round-robin + Health.Check&quot;]
+
+    subgraph CLUSTER[&quot;Cluster de servidores&quot;]
+        A[&quot;Servidor A&lt;br/&gt;localhost:50051&quot;]
+        B[&quot;Servidor B&lt;br/&gt;localhost:50052&quot;]
+    end
+
+    subgraph CENTRAL[&quot;Estado central — Redis :6379 (modo --redis)&quot;]
+        LUA[&quot;Script Lua (uma operação só):&lt;br/&gt;SET assento:sessao:A1 cliente NX&lt;br/&gt;se gravou: INCR reservas:total&quot;]
+        K[(&quot;assento:sessao:A1 = cliente-7&lt;br/&gt;reservas:total&quot;)]
+        LUA --&gt; K
+    end
+
+    CLI -- &quot;ReservarAssento A1&quot; --&gt; A
+    CLI -- &quot;ReservarAssento A1&quot; --&gt; B
+    A -- &quot;zona crítica&quot; --&gt; LUA
+    B -- &quot;zona crítica&quot; --&gt; LUA
+    A -. &quot;modo local: HashMap próprio&lt;br/&gt;(synchronized só nesta JVM)&quot; .-&gt; LA[(&quot;memória do A&quot;)]
+    B -. &quot;modo local: HashMap próprio&lt;br/&gt;(synchronized só nesta JVM)&quot; .-&gt; LB[(&quot;memória do B&quot;)]
 </pre>
 </section>
 </main>

@@ -1,9 +1,8 @@
 package cineticket.client;
 
-import cineticket.grpc.ReservaReply;
-import cineticket.grpc.ReservaRequest;
-import io.grpc.StatusRuntimeException;
-
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -16,10 +15,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class ConcurrencyTester {
 
-    private final LoadBalancer balanceador;
+    private final CinemaClient cinema;
     // AtomicInteger porque várias threads incrementam ao mesmo tempo, sem perder contagem.
     private final AtomicInteger sucessos = new AtomicInteger();
     private final AtomicInteger falhas = new AtomicInteger();
+    // Uma entrada por tentativa do ultimo disparo. Varias threads gravam, por isso sincronizada.
+    private final List<ResultadoReserva> resultados = Collections.synchronizedList(new ArrayList<ResultadoReserva>());
 
     // A sala tem fileiras A a E com 8 assentos cada (A1 ... E8).
     private static final String FILEIRAS = "ABCDE";
@@ -34,7 +35,7 @@ public class ConcurrencyTester {
     }
 
     public ConcurrencyTester(LoadBalancer balanceador) {
-        this.balanceador = balanceador;
+        this.cinema = new CinemaClient(balanceador);
     }
 
     public int sucessos() {
@@ -43,6 +44,13 @@ public class ConcurrencyTester {
 
     public int falhas() {
         return falhas.get();
+    }
+
+    /** Cópia das tentativas do último disparo (uma por thread), com o servidor que atendeu cada uma. */
+    public List<ResultadoReserva> resultados() {
+        synchronized (resultados) {
+            return new ArrayList<ResultadoReserva>(resultados);
+        }
     }
 
     /** N threads disputando o MESMO assento: só uma deve conseguir. */
@@ -67,6 +75,7 @@ public class ConcurrencyTester {
     private void disparar(String titulo, final String sessao, final String[] assentos) {
         sucessos.set(0);
         falhas.set(0);
+        resultados.clear();
         final CountDownLatch largada = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(assentos.length);
         for (int i = 0; i < assentos.length; i++) {
@@ -87,24 +96,19 @@ public class ConcurrencyTester {
     }
 
     private void tentarReservar(String sessao, String assento, String cliente) {
-        ServerConnection servidor = balanceador.proximoServidorSaudavel();
-        if (servidor == null) {
+        ResultadoReserva resultado = cinema.reservarDetalhado(sessao, assento, cliente);
+        resultados.add(resultado);
+        if (resultado.codigo().equals(ResultadoReserva.CODIGO_SEM_SERVIDOR)) {
             falhas.incrementAndGet();
             System.out.println(cliente + ": " + CinemaClient.SEM_SERVIDOR);
-            return;
-        }
-        try {
-            ReservaReply resposta = servidor.cinema()
-                    .withDeadlineAfter(ServerConnection.PRAZO_SEGUNDOS, TimeUnit.SECONDS)
-                    .reservarAssento(ReservaRequest.newBuilder()
-                            .setSessao(sessao).setAssento(assento).setCliente(cliente).build());
-            contar(resposta.getSucesso());
-            System.out.println(cliente + " " + assento + " -> [" + resposta.getServidor() + "] "
-                    + resposta.getMensagem());
-        } catch (StatusRuntimeException e) {
+        } else if (resultado.codigo().equals(ResultadoReserva.CODIGO_OK)) {
+            contar(resultado.sucesso());
+            System.out.println(cliente + " " + assento + " -> [" + resultado.servidor() + "] "
+                    + resultado.mensagem());
+        } else {
             falhas.incrementAndGet();
-            System.out.println(cliente + " " + assento + " -> erro em " + servidor.nome()
-                    + ": " + e.getStatus().getCode());
+            System.out.println(cliente + " " + assento + " -> erro em " + resultado.servidor()
+                    + ": " + resultado.codigo());
         }
     }
 

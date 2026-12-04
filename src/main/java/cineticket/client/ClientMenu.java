@@ -70,6 +70,8 @@ public class ClientMenu {
         // Sessão nova a cada teste, para a sala começar vazia.
         String sessao = "teste-" + System.currentTimeMillis();
         testador.testarMesmoAssento(sessao, "A1", threads);
+        System.out.println(new VerificadorDeVendas(testador.resultados()).veredito());
         testador.testarAssentosDiferentes(sessao + "-b", threads);
+        System.out.println(new VerificadorDeVendas(testador.resultados()).veredito());
     }
 }

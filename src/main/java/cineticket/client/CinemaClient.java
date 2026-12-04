@@ -29,20 +29,38 @@ public class CinemaClient {
     }
 
     public String reservar(String sessao, String assento, String cliente) {
+        ResultadoReserva resultado = reservarDetalhado(sessao, assento, cliente);
+        if (!resultado.codigo().equals(ResultadoReserva.CODIGO_OK)) {
+            return resultado.mensagem();
+        }
+        return "[" + resultado.servidor() + "] " + resultado.mensagem()
+                + " (total de reservas: " + resultado.totalReservas() + ")";
+    }
+
+    /** Mesma reserva de reservar(), mas devolve os dados em vez de texto (usado pelos testes). */
+    public ResultadoReserva reservarDetalhado(String sessao, String assento, String cliente) {
+        long inicio = System.currentTimeMillis();
         ServerConnection servidor = balanceador.proximoServidorSaudavel();
         if (servidor == null) {
-            return SEM_SERVIDOR;
+            return new ResultadoReserva(cliente, assento, "-", false,
+                    ResultadoReserva.CODIGO_SEM_SERVIDOR, SEM_SERVIDOR, -1, tempo(inicio));
         }
         try {
             ReservaReply resposta = servidor.cinema()
                     .withDeadlineAfter(ServerConnection.PRAZO_SEGUNDOS, TimeUnit.SECONDS)
                     .reservarAssento(ReservaRequest.newBuilder()
                             .setSessao(sessao).setAssento(assento).setCliente(cliente).build());
-            return "[" + resposta.getServidor() + "] " + resposta.getMensagem()
-                    + " (total de reservas: " + resposta.getTotalReservas() + ")";
+            return new ResultadoReserva(cliente, assento, resposta.getServidor(), resposta.getSucesso(),
+                    ResultadoReserva.CODIGO_OK, resposta.getMensagem(), resposta.getTotalReservas(),
+                    tempo(inicio));
         } catch (StatusRuntimeException e) {
-            return descreverErro(servidor, e);
+            return new ResultadoReserva(cliente, assento, servidor.nome(), false,
+                    e.getStatus().getCode().name(), descreverErro(servidor, e), -1, tempo(inicio));
         }
+    }
+
+    private static long tempo(long inicio) {
+        return System.currentTimeMillis() - inicio;
     }
 
     public String listarAssentos(String sessao) {

@@ -15,6 +15,9 @@ public class LocalSeatRepository implements SeatRepository {
 
     // synchronized: verificar "está livre?" e gravar precisam ser um passo só.
     // Sem isso, duas threads veriam o assento livre e as duas reservariam.
+    // ATENÇÃO: isso é atômico só nesta JVM. Com duas instâncias (dois processos), cada uma
+    // tem o seu lock e as duas podem vender o mesmo assento. Para venda única entre
+    // instâncias, use o RedisSeatRepository (--redis).
     @Override
     public synchronized boolean reservar(String sessao, String assento, String cliente) {
         String chave = sessao + ":" + assento;

@@ -10,8 +10,8 @@ code{background:#eaeef2;padding:1px 5px;border-radius:4px;font-size:.9em}
 @media print{section{page-break-inside:avoid}}
 </style></head><body><main>
 <h1>Diagramas explicados: CineTicket gRPC</h1>
-<p>Situação em 27/11/2026. Cada diagrama vem com o que ele mostra, como ler, o que falar na apresentação e onde está no código. Os diagramas sem explicação ficam em <code>docs/diagramas.md</code>; versão para o navegador: <code>docs/diagramas-explicados.html</code>.</p>
-<p><strong>Sequência sugerida na apresentação:</strong> 1 (visão geral) → 2 (subida) → 3 e 4 (reserva e balanceamento) → 5 (concorrência) → 6 (falhas) → 7 (código).</p>
+<p>Situação em 04/12/2026. Cada diagrama vem com o que ele mostra, como ler, o que falar na apresentação e onde está no código. Os diagramas sem explicação ficam em <code>docs/diagramas.md</code>; versão para o navegador: <code>docs/diagramas-explicados.html</code>.</p>
+<p><strong>Sequência sugerida na apresentação:</strong> 1 (visão geral) → 2 (subida) → 3 e 4 (reserva e balanceamento) → 5 (concorrência) → 6 (falhas) → 7 (código) → 8 (zona crítica no cluster, junto com a demonstração D12).</p>
 <p><em>Precisa de internet para carregar o Mermaid. Para salvar em PDF: Ctrl+P.</em></p>
 <section><h2>1. Arquitetura (componentes e portas)</h2>
 <pre class="mermaid">flowchart LR
@@ -205,7 +205,7 @@ code{background:#eaeef2;padding:1px 5px;border-radius:4px;font-size:.9em}
 <li><strong>Lento:</strong> comando <code>lento</code>. Cada chamada demora 3 s, mais que o deadline de 2 s, e o cliente recebe <code>DEADLINE_EXCEEDED</code>, mostra a mensagem e segue (D7). O comando <code>normal</code> desliga.</li>
 <li><strong>Fora:</strong> <code>sair</code> (encerramento limpo, que remove o registro) ou queda do processo. O cliente recebe <code>UNAVAILABLE</code> no Health Check e pula o servidor (D5). Se todos estiverem fora ou NOT_SERVING: &quot;Nenhum servidor saudável disponível&quot; (D6).</li>
 </ul>
-<p><strong>Para a apresentação:</strong> depois de um <code>DEADLINE_EXCEEDED</code>, a reserva <strong>pode ter acontecido</strong> no servidor: o deadline faz o cliente parar de esperar, mas não desfaz o que o servidor já fez (dá para ver no log do servidor). É uma boa observação sobre sistemas distribuídos: timeout não é o mesmo que falha.</p>
+<p><strong>Para a apresentação:</strong> o deadline faz o cliente parar de esperar, mas o servidor continua processando. Por isso, no modo lento, o servidor confere se o cliente desistiu (<code>Context.current().isCancelled()</code>) <strong>depois</strong> da espera e <strong>antes</strong> de gravar: se desistiu, não grava e loga <code>DESISTIU A1 (deadline do cliente)</code>, evitando a reserva fantasma (implementação em andamento, a confirmar). Boa observação sobre sistemas distribuídos: timeout não é o mesmo que falha.</p>
 <p><strong>No código:</strong> <code>server/ServerConsole.java</code> (comandos), <code>server/CinemaServiceImpl.java</code> (modo lento), <code>client/CinemaClient.java</code> (<code>descreverErro</code>).</p></section>
 <section><h2>7. Classes por pacote</h2>
 <pre class="mermaid">classDiagram
@@ -312,7 +312,39 @@ code{background:#eaeef2;padding:1px 5px;border-radius:4px;font-size:.9em}
 <li><strong><code>client</code>:</strong> <code>CinemaClient</code> (o <code>main</code> com o menu) usa o <code>NameServiceClient</code> para descobrir servidores, o <code>LoadBalancer</code> para escolher, cada <code>ServerConnection</code> para falar com um servidor, e o <code>ConcurrencyTester</code> para o teste com várias threads. O <code>AutoBalancedClient</code> e o <code>NameServiceResolver</code> são o extra, com balanceamento automático do gRPC.</li>
 </ul>
 <p><strong>Para a apresentação:</strong> cada classe tem uma responsabilidade só, e o nome diz qual é. A interface <code>SeatRepository</code> é o que permite trocar memória local por Redis com um único argumento (<code>--redis</code>), sem mudar o serviço. Os contratos entre cliente e servidor ficam nos arquivos <code>.proto</code> (<code>src/main/proto/</code>), de onde o gRPC gera as classes do pacote <code>cineticket.grpc</code>.</p>
-<p><strong>Nos testes:</strong> cada pacote tem testes em <code>src/test/java/</code> (52 no total), que usam servidores gRPC dentro do próprio processo (<code>InProcessServerBuilder</code>), sem precisar abrir portas.</p></section>
+<p><strong>Nos testes:</strong> cada pacote tem testes em <code>src/test/java/</code> (a contagem atual está em <code>docs/status.md</code>), que usam servidores gRPC dentro do próprio processo (<code>InProcessServerBuilder</code>), sem precisar abrir portas.</p></section>
+<section><h2>8. Zona crítica no cluster: estado central com <code>SET NX</code> atômico</h2>
+<pre class="mermaid">flowchart LR
+    CLI[&quot;Cliente gRPC&lt;br/&gt;round-robin + Health.Check&quot;]
+
+    subgraph CLUSTER[&quot;Cluster de servidores&quot;]
+        A[&quot;Servidor A&lt;br/&gt;localhost:50051&quot;]
+        B[&quot;Servidor B&lt;br/&gt;localhost:50052&quot;]
+    end
+
+    subgraph CENTRAL[&quot;Estado central — Redis :6379 (modo --redis)&quot;]
+        LUA[&quot;Script Lua (uma operação só):&lt;br/&gt;SET assento:sessao:A1 cliente NX&lt;br/&gt;se gravou: INCR reservas:total&quot;]
+        K[(&quot;assento:sessao:A1 = cliente-7&lt;br/&gt;reservas:total&quot;)]
+        LUA --&gt; K
+    end
+
+    CLI -- &quot;ReservarAssento A1&quot; --&gt; A
+    CLI -- &quot;ReservarAssento A1&quot; --&gt; B
+    A -- &quot;zona crítica&quot; --&gt; LUA
+    B -- &quot;zona crítica&quot; --&gt; LUA
+    A -. &quot;modo local: HashMap próprio&lt;br/&gt;(synchronized só nesta JVM)&quot; .-&gt; LA[(&quot;memória do A&quot;)]
+    B -. &quot;modo local: HashMap próprio&lt;br/&gt;(synchronized só nesta JVM)&quot; .-&gt; LB[(&quot;memória do B&quot;)]
+</pre>
+<p><strong>O que mostra:</strong> onde fica a <strong>zona crítica</strong> quando há mais de um servidor. O cliente distribui as reservas por round-robin entre o Servidor A (50051) e o Servidor B (50052); os dois podem receber, ao mesmo tempo, um pedido para o mesmo assento A1. A decisão &quot;A1 está livre? então é meu&quot; precisa acontecer num lugar só, compartilhado pelos dois: o estado central no Redis.</p>
+<p><strong>Como ler:</strong></p>
+<ul>
+<li><strong>Zona crítica:</strong> é o trecho &quot;verificar se o assento está livre e gravar o dono&quot; (e somar 1 no contador). Se dois pedidos executarem esse trecho intercalados, os dois veem A1 livre e os dois vendem: <strong>venda dupla</strong>.</li>
+<li><strong>Modo <code>--redis</code>:</strong> os dois servidores executam a zona crítica no Redis. <code>SET ... NX</code> só grava se a chave não existir, e o Redis executa um comando (ou um script Lua) por vez, então só o primeiro pedido grava; o segundo recebe &quot;ocupado&quot;. O script Lua junta o <code>SET NX</code> e o <code>INCR</code> do contador numa operação só, para que uma queda entre os dois comandos não deixe o contador errado. Venda confirmada não tem TTL (não expira).</li>
+<li><strong>Modo local (sem <code>--redis</code>, linhas tracejadas):</strong> cada servidor guarda os assentos no seu próprio <code>HashMap</code>, protegido por <code>synchronized</code>. Isso é atômico só <strong>dentro de uma JVM</strong>: entre A e B não há lock comum, então A1 pode ser vendido uma vez em cada servidor. É a demonstração D9 e o que a D12 detecta como venda dupla.</li>
+<li><strong>Redis fora do ar:</strong> o servidor responde <code>UNAVAILABLE</code> (&quot;estado central indisponível&quot;) e <strong>não</strong> cai para a memória local, porque isso reabriria a venda dupla (falhar fechado).</li>
+</ul>
+<p><strong>Para a apresentação:</strong> o <code>synchronized</code> resolve a concorrência entre threads; a concorrência entre processos precisa de um árbitro de fora. Na interface (painel de concorrência), o mesmo disparo de N threads em A1 mostra &quot;VENDA DUPLA&quot; no modo local e &quot;OK: A1 vendido 1 vez&quot; no modo <code>--redis</code> (resultado da execução: a confirmar depois da implementação).</p>
+<p><strong>No código:</strong> <code>server/RedisSeatRepository.java</code> (script Lua e comentário de por que é atômico), <code>server/LocalSeatRepository.java</code> (comentário &quot;atômico só nesta JVM&quot;), <code>server/CinemaServiceImpl.java</code> (<code>UNAVAILABLE</code> com Redis fora), <code>client/VerificadorDeVendas.java</code> (veredito).</p></section>
 </main>
 <script type="module">
 import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";

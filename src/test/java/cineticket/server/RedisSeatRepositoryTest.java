@@ -117,6 +117,40 @@ class RedisSeatRepositoryTest {
         assertEquals(1, sucessos);
     }
 
+    @Test
+    void contadorBateComReservasSobConcorrencia() throws Exception {
+        // O contador é global no Redis (não por sessão): conta a diferença antes/depois.
+        List<String> assentos = Sala.todosOsAssentos();
+        int antes = instancia1.totalReservas();
+        ExecutorService pool = Executors.newFixedThreadPool(assentos.size());
+        CountDownLatch largada = new CountDownLatch(1);
+        List<Future<Boolean>> resultados = new ArrayList<>();
+
+        for (int i = 0; i < assentos.size(); i++) {
+            final RedisSeatRepository repositorio = (i % 2 == 0) ? instancia1 : instancia2;
+            final String assento = assentos.get(i);
+            final String cliente = "cliente-" + i;
+            resultados.add(pool.submit(new Callable<Boolean>() {
+                public Boolean call() throws Exception {
+                    largada.await();
+                    return repositorio.reservar(sessao, assento, cliente);
+                }
+            }));
+        }
+        largada.countDown();
+
+        int sucessos = 0;
+        for (Future<Boolean> resultado : resultados) {
+            if (resultado.get()) {
+                sucessos++;
+            }
+        }
+        pool.shutdown();
+
+        assertEquals(assentos.size(), sucessos);
+        assertEquals(antes + assentos.size(), instancia2.totalReservas());
+    }
+
     private boolean existeRedis() {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress("localhost", 6379), 500);

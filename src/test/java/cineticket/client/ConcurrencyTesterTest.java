@@ -61,6 +61,22 @@ class ConcurrencyTesterTest {
     }
 
     @Test
+    void resultadosRegistramServidorQueAtendeu() {
+        servidorB.saude.setStatus("", ServingStatus.NOT_SERVING);
+        testador.testarMesmoAssento("sessao-1", "A1", 20);
+        List<ResultadoReserva> resultados = testador.resultados();
+        assertEquals(20, resultados.size());
+        int conseguiram = 0;
+        for (ResultadoReserva resultado : resultados) {
+            assertEquals("ct-A", resultado.servidor());
+            if (resultado.sucesso()) {
+                conseguiram++;
+            }
+        }
+        assertEquals(1, conseguiram);
+    }
+
+    @Test
     void nomesDosAssentosSeguemASala() {
         assertEquals("A1", ConcurrencyTester.assento(0));
         assertEquals("A8", ConcurrencyTester.assento(7));

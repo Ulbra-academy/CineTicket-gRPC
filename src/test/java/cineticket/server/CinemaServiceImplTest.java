@@ -16,6 +16,7 @@ import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -108,5 +109,67 @@ class CinemaServiceImplTest {
         ReservaReply resposta = stub.withDeadlineAfter(2, TimeUnit.SECONDS).reservarAssento(pedido("A1", "cliente-1"));
 
         assertTrue(resposta.getSucesso());
+    }
+
+    @Test
+    void reservaComDeadlineEstouradoNaoFicaGravada() {
+        servico.setLento(true);
+        CinemaServiceGrpc.CinemaServiceBlockingStub comPrazoCurto =
+                stub.withDeadlineAfter(500, TimeUnit.MILLISECONDS);
+
+        assertThrows(StatusRuntimeException.class,
+                () -> comPrazoCurto.reservarAssento(pedido("A1", "cliente-fantasma")));
+        // Espera o atraso do modo lento terminar: o servidor ainda processa a chamada abandonada.
+        esperar(CinemaServiceImpl.ATRASO_LENTO_MS + 500);
+
+        servico.setLento(false);
+        AssentosReply resposta = stub.listarAssentos(SessaoRequest.newBuilder().setSessao("sessao-1").build());
+        assertEquals("LIVRE", resposta.getAssentosOrThrow("A1"));
+    }
+
+    @Test
+    void repositorioForaDoArViraUnavailable() throws Exception {
+        SeatRepository fora = new SeatRepository() {
+            @Override
+            public boolean reservar(String sessao, String assento, String cliente) {
+                throw new IllegalStateException("Redis caiu");
+            }
+
+            @Override
+            public Map<String, String> listarReservados(String sessao) {
+                throw new IllegalStateException("Redis caiu");
+            }
+
+            @Override
+            public int totalReservas() {
+                throw new IllegalStateException("Redis caiu");
+            }
+        };
+        String nome = InProcessServerBuilder.generateName();
+        Server servidorFora = InProcessServerBuilder.forName(nome).directExecutor()
+                .addService(new CinemaServiceImpl(fora, "localhost:50052")).build().start();
+        ManagedChannel canalFora = InProcessChannelBuilder.forName(nome).directExecutor().build();
+        try {
+            CinemaServiceGrpc.CinemaServiceBlockingStub stubFora = CinemaServiceGrpc.newBlockingStub(canalFora);
+
+            StatusRuntimeException erro = assertThrows(StatusRuntimeException.class,
+                    () -> stubFora.reservarAssento(pedido("A1", "cliente-1")));
+
+            assertEquals(Status.Code.UNAVAILABLE, erro.getStatus().getCode());
+        } finally {
+            canalFora.shutdownNow();
+            servidorFora.shutdownNow();
+            canalFora.awaitTermination(5, TimeUnit.SECONDS);
+            servidorFora.awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
+    private static void esperar(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 }

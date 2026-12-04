@@ -1,6 +1,6 @@
 # Requisitos: CineTicket gRPC
 
-Situação em 27/11/2026. Fonte: enunciado `Aula13_Trabalho gRPC client-side load balancing.docx`.
+Situação em 04/12/2026. Fonte: enunciado `Aula13_Trabalho gRPC client-side load balancing.docx`.
 
 **Escopo:** tudo o que o enunciado pede, incluindo as partes extras (bônus Redis e balanceamento automático do gRPC).
 **Prazos:** 27/11 apresentação parcial · 04/12 demonstração completa e entrega no GitHub · 11/12 prova individual sobre o código.
@@ -54,6 +54,7 @@ Situação em 27/11/2026. Fonte: enunciado `Aula13_Trabalho gRPC client-side loa
 |---|---|
 | EX1 | **Bônus +1,0 pt:** estado compartilhado entre instâncias via Redis (`SET assento:<sessao>:<id> <cliente> NX`), com explicação de por que `synchronized` não basta entre processos. Redis rodando em Docker |
 | EX2 | **Desafio extra:** cliente alternativo com balanceamento e health check automáticos do gRPC (`round_robin` + `healthCheckConfig`), em classe separada, **sem substituir** o manual |
+| EX3 | **Interface e ambiente de teste:** interface Swing (`cineticket.ui`) que sobe e controla o cluster como processos filhos (nomes 50050, servidores 50051/50052, adicionar, `off`/`on`/`lento`/`normal`/`sair`/derrubar, modo Local/Redis), mostra a grade de assentos pelo round-robin ou pela visão de cada servidor e dispara o teste de concorrência com veredito de venda dupla (`VerificadorDeVendas`). Sem dependência nova; chamadas gRPC em `SwingWorker` |
 
 ## 4. Demonstrações (04/12), com o requisito que cobre cada uma
 
@@ -70,10 +71,11 @@ Situação em 27/11/2026. Fonte: enunciado `Aula13_Trabalho gRPC client-side loa
 | D9 | Modo local: o mesmo assento reservado uma vez em cada instância (estado independente) | RF10 |
 | D10 | Modo `--redis`: o mesmo assento só é reservado uma vez no cluster | EX1 |
 | D11 | Cliente automático do gRPC balanceando sozinho | EX2 |
+| D12 | Mesmo disparo concorrente em A1 nos dois modos: no local, venda dupla **detectada** (A1 vendido 1x por instância); no `--redis`, ausente (1 venda no cluster). Pela interface ou pela opção `6` do cliente. Executada em 04/12 (Linux): interface pelo `InterfaceIntegracaoTest`, console pelo `demo-linux.sh` | RF10, EX1, EX3 |
 
 ## 5. Ambiente e entrega
 
 - Java 21 (JDK em `%USERPROFILE%\tools\jdk-21.0.12.1+1`, fora do PATH); Maven via **Maven Wrapper** (`mvnw`), sem instalar Maven.
-- Redis via Docker (`docker run -p 6379:6379 redis`), só para EX1.
+- Redis via Docker (`docker run -d --name cineticket-redis -p 6379:6379 redis:7`; nas vezes seguintes, `docker start cineticket-redis`), para EX1 e D12.
 - Scripts simples para subir cada componente (`.bat`/`.sh`), usados na demonstração.
 - Entrega: repositório no GitHub até 04/12 com código, `.proto` e README com instruções de execução.

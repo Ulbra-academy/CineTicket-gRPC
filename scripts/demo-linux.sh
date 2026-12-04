@@ -1,7 +1,9 @@
 #!/bin/bash
-# Demonstrações D1-D11 com processos reais (Linux). Requer: JDK 21 em ~/tools, target/classpath.txt (mvnw dependency:build-classpath -Dmdep.outputFile=target/classpath.txt) e o container cineticket-redis.
+# Demonstrações D1-D11 com processos reais (Linux/WSL). Requer: JDK 21 (em ~/tools ou no PATH), target/classpath.txt (mvnw dependency:build-classpath -Dmdep.outputFile=target/classpath.txt) e Redis em localhost:6379 (container cineticket-redis ou redis-server do apt).
 # Uso: scripts/demo-linux.sh <pasta-do-projeto>
-export JAVA_HOME=$HOME/tools/jdk-21.0.13.1+2 PATH=$HOME/tools/jdk-21.0.13.1+2/bin:$PATH
+if [ -d "$HOME/tools/jdk-21.0.13.1+2" ]; then
+  export JAVA_HOME=$HOME/tools/jdk-21.0.13.1+2 PATH=$HOME/tools/jdk-21.0.13.1+2/bin:$PATH
+fi
 cd "$1" || exit 1
 L=$(mktemp -d); CP="target/classes:$(cat target/classpath.txt)"
 J="java -Xmx64m -Dstdout.encoding=UTF-8 -cp $CP"
@@ -55,7 +57,7 @@ say s1 off; sleep 1; m=$(mark); cli 5 2; show $m
 cli 0; stop_all
 
 fase "D10 - Modo --redis: mesmo assento só 1 vez no cluster"
-docker exec cineticket-redis redis-cli FLUSHALL >/dev/null
+docker exec cineticket-redis redis-cli FLUSHALL >/dev/null 2>&1 || redis-cli FLUSHALL >/dev/null
 fifo nomes2; exec {fdn}<>$L/nomes2; $J cineticket.nameservice.NameServiceServer <$L/nomes2 >$L/nomes2.log 2>&1 & PIDS+=($!)
 sleep 2; start_srv r1 50051 --redis localhost:6379; start_srv r2 50052 --redis localhost:6379; sleep 3
 rm -f $L/cli; start_cli; sleep 3; m=$(mark); cli 3 C3 ana 3 C3 bia; show $m

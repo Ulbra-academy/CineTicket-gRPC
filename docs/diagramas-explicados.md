@@ -1,8 +1,8 @@
 # Diagramas explicados: CineTicket gRPC
 
-Situação em 27/11/2026. Cada diagrama vem com o que ele mostra, como ler, o que falar na apresentação e onde está no código. Os diagramas sem explicação ficam em `docs/diagramas.md`; versão para o navegador: `docs/diagramas-explicados.html`.
+Situação em 04/12/2026. Cada diagrama vem com o que ele mostra, como ler, o que falar na apresentação e onde está no código. Os diagramas sem explicação ficam em `docs/diagramas.md`; versão para o navegador: `docs/diagramas-explicados.html`.
 
-**Sequência sugerida na apresentação:** 1 (visão geral) → 2 (subida) → 3 e 4 (reserva e balanceamento) → 5 (concorrência) → 6 (falhas) → 7 (código).
+**Sequência sugerida na apresentação:** 1 (visão geral) → 2 (subida) → 3 e 4 (reserva e balanceamento) → 5 (concorrência) → 6 (falhas) → 7 (código) → 8 (zona crítica no cluster, junto com a demonstração D12).
 
 ## 1. Arquitetura (componentes e portas)
 
@@ -218,7 +218,7 @@ stateDiagram-v2
 - **Lento:** comando `lento`. Cada chamada demora 3 s, mais que o deadline de 2 s, e o cliente recebe `DEADLINE_EXCEEDED`, mostra a mensagem e segue (D7). O comando `normal` desliga.
 - **Fora:** `sair` (encerramento limpo, que remove o registro) ou queda do processo. O cliente recebe `UNAVAILABLE` no Health Check e pula o servidor (D5). Se todos estiverem fora ou NOT_SERVING: "Nenhum servidor saudável disponível" (D6).
 
-**Para a apresentação:** depois de um `DEADLINE_EXCEEDED`, a reserva **pode ter acontecido** no servidor: o deadline faz o cliente parar de esperar, mas não desfaz o que o servidor já fez (dá para ver no log do servidor). É uma boa observação sobre sistemas distribuídos: timeout não é o mesmo que falha.
+**Para a apresentação:** o deadline faz o cliente parar de esperar, mas o servidor continua processando. Por isso, no modo lento, o servidor confere se o cliente desistiu (`Context.current().isCancelled()`) **depois** da espera e **antes** de gravar: se desistiu, não grava e loga `DESISTIU A1 (deadline do cliente)`, evitando a reserva fantasma (implementação em andamento, a confirmar). Boa observação sobre sistemas distribuídos: timeout não é o mesmo que falha.
 
 **No código:** `server/ServerConsole.java` (comandos), `server/CinemaServiceImpl.java` (modo lento), `client/CinemaClient.java` (`descreverErro`).
 
@@ -331,4 +331,41 @@ classDiagram
 
 **Para a apresentação:** cada classe tem uma responsabilidade só, e o nome diz qual é. A interface `SeatRepository` é o que permite trocar memória local por Redis com um único argumento (`--redis`), sem mudar o serviço. Os contratos entre cliente e servidor ficam nos arquivos `.proto` (`src/main/proto/`), de onde o gRPC gera as classes do pacote `cineticket.grpc`.
 
-**Nos testes:** cada pacote tem testes em `src/test/java/` (52 no total), que usam servidores gRPC dentro do próprio processo (`InProcessServerBuilder`), sem precisar abrir portas.
+**Nos testes:** cada pacote tem testes em `src/test/java/` (a contagem atual está em `docs/status.md`), que usam servidores gRPC dentro do próprio processo (`InProcessServerBuilder`), sem precisar abrir portas.
+
+## 8. Zona crítica no cluster: estado central com `SET NX` atômico
+
+```mermaid
+flowchart LR
+    CLI["Cliente gRPC<br/>round-robin + Health.Check"]
+
+    subgraph CLUSTER["Cluster de servidores"]
+        A["Servidor A<br/>localhost:50051"]
+        B["Servidor B<br/>localhost:50052"]
+    end
+
+    subgraph CENTRAL["Estado central — Redis :6379 (modo --redis)"]
+        LUA["Script Lua (uma operação só):<br/>SET assento:sessao:A1 cliente NX<br/>se gravou: INCR reservas:total"]
+        K[("assento:sessao:A1 = cliente-7<br/>reservas:total")]
+        LUA --> K
+    end
+
+    CLI -- "ReservarAssento A1" --> A
+    CLI -- "ReservarAssento A1" --> B
+    A -- "zona crítica" --> LUA
+    B -- "zona crítica" --> LUA
+    A -. "modo local: HashMap próprio<br/>(synchronized só nesta JVM)" .-> LA[("memória do A")]
+    B -. "modo local: HashMap próprio<br/>(synchronized só nesta JVM)" .-> LB[("memória do B")]
+```
+
+**O que mostra:** onde fica a **zona crítica** quando há mais de um servidor. O cliente distribui as reservas por round-robin entre o Servidor A (50051) e o Servidor B (50052); os dois podem receber, ao mesmo tempo, um pedido para o mesmo assento A1. A decisão "A1 está livre? então é meu" precisa acontecer num lugar só, compartilhado pelos dois: o estado central no Redis.
+
+**Como ler:**
+- **Zona crítica:** é o trecho "verificar se o assento está livre e gravar o dono" (e somar 1 no contador). Se dois pedidos executarem esse trecho intercalados, os dois veem A1 livre e os dois vendem: **venda dupla**.
+- **Modo `--redis`:** os dois servidores executam a zona crítica no Redis. `SET ... NX` só grava se a chave não existir, e o Redis executa um comando (ou um script Lua) por vez, então só o primeiro pedido grava; o segundo recebe "ocupado". O script Lua junta o `SET NX` e o `INCR` do contador numa operação só, para que uma queda entre os dois comandos não deixe o contador errado. Venda confirmada não tem TTL (não expira).
+- **Modo local (sem `--redis`, linhas tracejadas):** cada servidor guarda os assentos no seu próprio `HashMap`, protegido por `synchronized`. Isso é atômico só **dentro de uma JVM**: entre A e B não há lock comum, então A1 pode ser vendido uma vez em cada servidor. É a demonstração D9 e o que a D12 detecta como venda dupla.
+- **Redis fora do ar:** o servidor responde `UNAVAILABLE` ("estado central indisponível") e **não** cai para a memória local, porque isso reabriria a venda dupla (falhar fechado).
+
+**Para a apresentação:** o `synchronized` resolve a concorrência entre threads; a concorrência entre processos precisa de um árbitro de fora. Na interface (painel de concorrência), o mesmo disparo de N threads em A1 mostra "VENDA DUPLA" no modo local e "OK: A1 vendido 1 vez" no modo `--redis` (resultado da execução: a confirmar depois da implementação).
+
+**No código:** `server/RedisSeatRepository.java` (script Lua e comentário de por que é atômico), `server/LocalSeatRepository.java` (comentário "atômico só nesta JVM"), `server/CinemaServiceImpl.java` (`UNAVAILABLE` com Redis fora), `client/VerificadorDeVendas.java` (veredito).
