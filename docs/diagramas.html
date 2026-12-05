@@ -222,6 +222,44 @@ code{background:#eaeef2;padding:1px 5px;border-radius:4px;font-size:.9em}
         class NameServiceResolver {
             extra
         }
+        class ClientMenu {
+            +executar()
+        }
+        class ResultadoReserva {
+            &lt;&lt;record&gt;&gt;
+        }
+        class VerificadorDeVendas {
+            +veredito()
+            +houveVendaDupla()
+        }
+        class NameServiceResolverProvider {
+            extra
+        }
+    }
+    namespace ui {
+        class CineTicketApp {
+            +main(args)
+            +criarJanela()
+        }
+        class GerenciadorCluster {
+            +iniciarPadrao()
+            +adicionarServidor()
+            +derrubar()
+            +alternarModo()
+            +encerrarTudo()
+        }
+        class ProcessoServidor {
+            +iniciar()
+            +enviar(comando)
+            +derrubar()
+        }
+        class PainelCluster
+        class PainelAssentos
+        class PainelConcorrencia
+        class PainelLog
+        class FiltroLog
+        class Tema
+        class Apoio
     }
     NameServiceServer --&gt; NameServiceImpl
     NameServiceImpl --&gt; ServerRegistry
@@ -237,6 +275,20 @@ code{background:#eaeef2;padding:1px 5px;border-radius:4px;font-size:.9em}
     CinemaClient --&gt; ConcurrencyTester
     LoadBalancer --&gt; ServerConnection
     AutoBalancedClient --&gt; NameServiceResolver
+    CinemaClient --&gt; ClientMenu
+    ConcurrencyTester --&gt; ResultadoReserva
+    VerificadorDeVendas --&gt; ResultadoReserva
+    NameServiceResolverProvider --&gt; NameServiceResolver
+    CineTicketApp --&gt; GerenciadorCluster
+    CineTicketApp --&gt; PainelCluster
+    CineTicketApp --&gt; PainelAssentos
+    CineTicketApp --&gt; PainelConcorrencia
+    CineTicketApp --&gt; PainelLog
+    GerenciadorCluster --&gt; ProcessoServidor
+    GerenciadorCluster --&gt; LoadBalancer
+    PainelConcorrencia --&gt; ConcurrencyTester
+    PainelConcorrencia --&gt; VerificadorDeVendas
+    PainelLog --&gt; FiltroLog
 </pre>
 </section>
 <section><h2>8. Zona crítica no cluster: estado central com <code>SET NX</code> atômico</h2>
@@ -260,6 +312,37 @@ code{background:#eaeef2;padding:1px 5px;border-radius:4px;font-size:.9em}
     B -- &quot;zona crítica&quot; --&gt; LUA
     A -. &quot;modo local: HashMap próprio&lt;br/&gt;(synchronized só nesta JVM)&quot; .-&gt; LA[(&quot;memória do A&quot;)]
     B -. &quot;modo local: HashMap próprio&lt;br/&gt;(synchronized só nesta JVM)&quot; .-&gt; LB[(&quot;memória do B&quot;)]
+</pre>
+</section>
+<section><h2>9. Interface gráfica: quem sobe e controla o cluster</h2>
+<pre class="mermaid">flowchart LR
+    subgraph UI[&quot;CineTicketApp (Swing, tema escuro)&quot;]
+        PC[&quot;PainelCluster&lt;br/&gt;off · on · lento · normal · sair&lt;br/&gt;Derrubar · Reiniciar · Adicionar&quot;]
+        PA[&quot;PainelAssentos&lt;br/&gt;grade A1..E8&quot;]
+        PCO[&quot;PainelConcorrencia&lt;br/&gt;Disparar · Limpar resultados&quot;]
+        PL[&quot;PainelLog&lt;br/&gt;FiltroLog&quot;]
+        GC[&quot;GerenciadorCluster&lt;br/&gt;dono dos processos&quot;]
+        PC --&gt; GC
+        PA --&gt; GC
+        PCO --&gt; GC
+    end
+
+    subgraph PROC[&quot;Processos filhos (ProcessoServidor)&quot;]
+        N[&quot;NameServiceServer :50050&quot;]
+        S1[&quot;CinemaServer :50051&quot;]
+        S2[&quot;CinemaServer :50052&quot;]
+    end
+
+    REDIS[(&quot;Redis :6379&lt;br/&gt;modo --redis&quot;)]
+
+    GC -- &quot;inicia / derruba / stdin: comandos do ServerConsole&quot; --&gt; N
+    GC -- &quot;inicia / derruba / stdin&quot; --&gt; S1
+    GC -- &quot;inicia / derruba / stdin&quot; --&gt; S2
+    GC -- &quot;LoadBalancer + ServerConnection (gRPC)&quot; --&gt; S1
+    GC -- &quot;LoadBalancer + ServerConnection (gRPC)&quot; --&gt; S2
+    S1 -.-&gt; REDIS
+    S2 -.-&gt; REDIS
+    N -. &quot;stdout dos filhos&quot; .-&gt; PL
 </pre>
 </section>
 </main>

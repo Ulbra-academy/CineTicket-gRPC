@@ -59,6 +59,7 @@ public class PainelConcorrencia extends JPanel {
         setBorder(Apoio.moldura("Concorrência"));
         veredito.setName("veredito");
         grade.setName("chamadas");
+        Apoio.cabecalhoEscuro(grade);
         veredito.setFont(veredito.getFont().deriveFont(Font.BOLD, 14f));
         resumo.setEditable(false);
         resumo.setBackground(Tema.FUNDO_TEXTO);
@@ -70,13 +71,21 @@ public class PainelConcorrencia extends JPanel {
 
         JPanel topo = Apoio.pilha(
                 Apoio.linha(new JLabel("Threads:"), threads, new JLabel("Assento:"), assento, tipo),
-                Apoio.linha(sessaoNova, disparar));
+                Apoio.linha(sessaoNova, disparar, Apoio.botao("Limpar resultados", e -> limpar())));
         JPanel sul = new JPanel(new BorderLayout(4, 4));
         sul.add(veredito, BorderLayout.NORTH);
         sul.add(new JScrollPane(resumo), BorderLayout.CENTER);
         add(topo, BorderLayout.NORTH);
         add(new JScrollPane(grade), BorderLayout.CENTER);
         add(sul, BorderLayout.SOUTH);
+    }
+
+    /** Esvazia a tabela de chamadas, o veredito e o resumo do último teste. */
+    private void limpar() {
+        tabela.setRowCount(0);
+        veredito.setText("Dispare o teste.");
+        veredito.setForeground(Tema.TEXTO);
+        resumo.setText("");
     }
 
     private void disparar() {

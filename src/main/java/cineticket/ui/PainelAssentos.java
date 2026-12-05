@@ -57,7 +57,7 @@ public class PainelAssentos extends JPanel {
         JPanel grade = new JPanel(new GridLayout(5, 8, 4, 4));
         for (int i = 0; i < botoes.length; i++) {
             String nome = ConcurrencyTester.assento(i);
-            botoes[i] = Apoio.botao(nome, e -> selecionar(nome));
+            botoes[i] = Apoio.botaoSimples(nome, e -> selecionar(nome));
             // BasicButtonUI: o Nimbus ignora a cor de fundo; aqui o verde/vermelho aparece sólido
             botoes[i].setUI(new BasicButtonUI());
             botoes[i].setOpaque(true);

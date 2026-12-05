@@ -63,9 +63,9 @@ No Linux/WSL: `scripts/interface-linux.sh [--redis]` (depois de compilar, ver ac
 
 Tema escuro (Nimbus do JDK, sem dependência nova); janela com mínimo de 1200x800, redimensionável. Painéis:
 
-- **Cluster**: modo Local/Redis + "Aplicar modo" (reinicia os servidores) e o indicador "Redis no ar"; tabela porta/processo/saúde/modo; selecione um servidor na tabela e use `off`, `on`, `lento`, `normal`, `sair`, `Derrubar` (queda sem aviso); "Nova porta" + `Adicionar`; `Atualizar lista`.
+- **Cluster**: modo Local/Redis + "Aplicar modo" (reinicia os servidores) e o indicador "Redis no ar"; tabela porta/processo/saúde/modo; selecione um servidor na tabela e use `off`, `on`, `lento`, `normal`, `sair`, `Derrubar` (queda sem aviso), `Reiniciar` (sobe de novo o servidor selecionado depois de `Derrubar` ou `sair`); "Nova porta" + `Adicionar`; `Atualizar lista`.
 - **Assentos**: grade A1..E8 (verde = livre, vermelho = vendido) lida pelo round-robin ou pela visão de um servidor; clique um assento e `Reservar selecionado`; `6 seguidas` (A1..A6 pelo round-robin).
-- **Concorrência**: N threads no mesmo assento (ou em assentos diferentes), `Disparar`; tabela de chamadas com o servidor que atendeu e veredito `OK` (verde) ou `VENDA DUPLA` (vermelho).
+- **Concorrência**: N threads no mesmo assento (ou em assentos diferentes), `Disparar`; tabela de chamadas com o servidor que atendeu e veredito `OK` (verde) ou `VENDA DUPLA` (vermelho); `Limpar resultados` esvazia a tabela e o veredito.
 - **Log**: saída da interface e dos processos. As leituras periódicas (`LISTOU assentos`) e os `pulado:` repetidos ficam ocultos; a caixa "mostrar leituras e repetições" mostra tudo.
 
 Ao fechar a janela (ou Ctrl+C no terminal), todos os processos filhos são encerrados.

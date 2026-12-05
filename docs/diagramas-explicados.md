@@ -305,6 +305,44 @@ classDiagram
         class NameServiceResolver {
             extra
         }
+        class ClientMenu {
+            +executar()
+        }
+        class ResultadoReserva {
+            <<record>>
+        }
+        class VerificadorDeVendas {
+            +veredito()
+            +houveVendaDupla()
+        }
+        class NameServiceResolverProvider {
+            extra
+        }
+    }
+    namespace ui {
+        class CineTicketApp {
+            +main(args)
+            +criarJanela()
+        }
+        class GerenciadorCluster {
+            +iniciarPadrao()
+            +adicionarServidor()
+            +derrubar()
+            +alternarModo()
+            +encerrarTudo()
+        }
+        class ProcessoServidor {
+            +iniciar()
+            +enviar(comando)
+            +derrubar()
+        }
+        class PainelCluster
+        class PainelAssentos
+        class PainelConcorrencia
+        class PainelLog
+        class FiltroLog
+        class Tema
+        class Apoio
     }
     NameServiceServer --> NameServiceImpl
     NameServiceImpl --> ServerRegistry
@@ -320,14 +358,29 @@ classDiagram
     CinemaClient --> ConcurrencyTester
     LoadBalancer --> ServerConnection
     AutoBalancedClient --> NameServiceResolver
+    CinemaClient --> ClientMenu
+    ConcurrencyTester --> ResultadoReserva
+    VerificadorDeVendas --> ResultadoReserva
+    NameServiceResolverProvider --> NameServiceResolver
+    CineTicketApp --> GerenciadorCluster
+    CineTicketApp --> PainelCluster
+    CineTicketApp --> PainelAssentos
+    CineTicketApp --> PainelConcorrencia
+    CineTicketApp --> PainelLog
+    GerenciadorCluster --> ProcessoServidor
+    GerenciadorCluster --> LoadBalancer
+    PainelConcorrencia --> ConcurrencyTester
+    PainelConcorrencia --> VerificadorDeVendas
+    PainelLog --> FiltroLog
 ```
 
-**O que mostra:** todas as classes do projeto, separadas pelos três pacotes (`nameservice`, `server`, `client`), e quem usa quem.
+**O que mostra:** todas as classes do projeto, separadas pelos quatro pacotes (`nameservice`, `server`, `client`, `ui`), e quem usa quem.
 
 **Como ler:**
 - **`nameservice`:** `NameServiceServer` (o `main`) sobe o `NameServiceImpl` (as chamadas gRPC), que guarda os dados no `ServerRegistry`.
 - **`server`:** `CinemaServer` (o `main`) monta tudo: o `CinemaServiceImpl` (reservas), o `NameServiceRegistrar` (registro no Serviço de Nomes) e o `ServerConsole` (comandos `off`/`on`/`lento`). O `CinemaServiceImpl` depende da **interface** `SeatRepository`, que tem duas implementações: `LocalSeatRepository` (memória) e `RedisSeatRepository` (Redis). A `Sala` define os assentos válidos (A1 a E8).
-- **`client`:** `CinemaClient` (o `main` com o menu) usa o `NameServiceClient` para descobrir servidores, o `LoadBalancer` para escolher, cada `ServerConnection` para falar com um servidor, e o `ConcurrencyTester` para o teste com várias threads. O `AutoBalancedClient` e o `NameServiceResolver` são o extra, com balanceamento automático do gRPC.
+- **`client`:** `CinemaClient` (o `main` com o menu) usa o `NameServiceClient` para descobrir servidores, o `LoadBalancer` para escolher, cada `ServerConnection` para falar com um servidor, e o `ConcurrencyTester` para o teste com várias threads. O `AutoBalancedClient`, o `NameServiceResolver` e o `NameServiceResolverProvider` são o extra, com balanceamento automático do gRPC. O `ClientMenu` é o menu do cliente; o `ResultadoReserva` e o `VerificadorDeVendas` guardam e conferem o resultado de cada reserva (venda dupla).
+- **`ui`:** `CineTicketApp` (o `main`) abre a janela com os painéis e o `GerenciadorCluster`, que é dono dos processos (`ProcessoServidor`). `Tema` e `Apoio` são utilitários visuais (cores, botões, cabeçalho de tabela); detalhes no diagrama 9.
 
 **Para a apresentação:** cada classe tem uma responsabilidade só, e o nome diz qual é. A interface `SeatRepository` é o que permite trocar memória local por Redis com um único argumento (`--redis`), sem mudar o serviço. Os contratos entre cliente e servidor ficam nos arquivos `.proto` (`src/main/proto/`), de onde o gRPC gera as classes do pacote `cineticket.grpc`.
 
@@ -369,3 +422,48 @@ flowchart LR
 **Para a apresentação:** o `synchronized` resolve a concorrência entre threads; a concorrência entre processos precisa de um árbitro de fora. Na interface (painel de concorrência), o mesmo disparo de N threads em A1 mostra "VENDA DUPLA" no modo local e "OK: A1 vendido 1 vez" no modo `--redis` (resultado da execução: a confirmar depois da implementação).
 
 **No código:** `server/RedisSeatRepository.java` (script Lua e comentário de por que é atômico), `server/LocalSeatRepository.java` (comentário "atômico só nesta JVM"), `server/CinemaServiceImpl.java` (`UNAVAILABLE` com Redis fora), `client/VerificadorDeVendas.java` (veredito).
+
+## 9. Interface gráfica: quem sobe e controla o cluster
+
+```mermaid
+flowchart LR
+    subgraph UI["CineTicketApp (Swing, tema escuro)"]
+        PC["PainelCluster<br/>off · on · lento · normal · sair<br/>Derrubar · Reiniciar · Adicionar"]
+        PA["PainelAssentos<br/>grade A1..E8"]
+        PCO["PainelConcorrencia<br/>Disparar · Limpar resultados"]
+        PL["PainelLog<br/>FiltroLog"]
+        GC["GerenciadorCluster<br/>dono dos processos"]
+        PC --> GC
+        PA --> GC
+        PCO --> GC
+    end
+
+    subgraph PROC["Processos filhos (ProcessoServidor)"]
+        N["NameServiceServer :50050"]
+        S1["CinemaServer :50051"]
+        S2["CinemaServer :50052"]
+    end
+
+    REDIS[("Redis :6379<br/>modo --redis")]
+
+    GC -- "inicia / derruba / stdin: comandos do ServerConsole" --> N
+    GC -- "inicia / derruba / stdin" --> S1
+    GC -- "inicia / derruba / stdin" --> S2
+    GC -- "LoadBalancer + ServerConnection (gRPC)" --> S1
+    GC -- "LoadBalancer + ServerConnection (gRPC)" --> S2
+    S1 -.-> REDIS
+    S2 -.-> REDIS
+    N -. "stdout dos filhos" .-> PL
+```
+
+**O que mostra:** a interface gráfica como dona do cluster: o `GerenciadorCluster` inicia o Serviço de Nomes e os servidores como processos filhos (`ProcessoServidor`), manda os comandos do `ServerConsole` pelo stdin deles e usa o mesmo `LoadBalancer` do cliente de linha de comando para as reservas e a leitura dos assentos.
+
+**Como ler:**
+- Os painéis não falam com os processos direto: tudo passa pelo `GerenciadorCluster`.
+- No `PainelCluster`, `Derrubar` mata o processo sem aviso e `Reiniciar` sobe de novo o servidor selecionado, se o processo estiver parado (usa `adicionarServidor` na mesma porta).
+- No `PainelConcorrencia`, `Limpar resultados` esvazia a tabela, o veredito e o resumo; não mexe nos assentos nem no Redis.
+- A saída dos processos filhos vai para o `PainelLog`, filtrada pelo `FiltroLog`.
+
+**Para a apresentação:** a interface não substitui o cliente de linha de comando: usa as mesmas classes (`LoadBalancer`, `ServerConnection`, `ConcurrencyTester`, `VerificadorDeVendas`). Ao fechar a janela, todos os processos filhos são encerrados.
+
+**No código:** `src/main/java/cineticket/ui/` (`GerenciadorCluster`, `ProcessoServidor`, `Painel*`); classes em `docs/modulos.md`, módulo 5.

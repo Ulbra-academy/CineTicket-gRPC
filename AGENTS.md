@@ -32,5 +32,6 @@ Este é o arquivo central de instruções, válido para qualquer modelo de IA. A
 ## Comandos
 
 - Java não está no PATH: `$env:JAVA_HOME = "$env:USERPROFILE\tools\jdk-21.0.12.1+1"` e usar `.\mvnw.cmd` no **PowerShell** (no bash, o `mvnw` falha por permissão).
+- WSL2 (Ubuntu-22.04, sem sudo para o JDK): `export JAVA_HOME=~/tools/jdk-21.0.13.1+2 PATH=~/tools/jdk-21.0.13.1+2/bin:$PATH` e `./mvnw` dentro de `~/CineTicket-gRPC` (clone no filesystem do WSL, não em `/mnt/c`). Redis: `sudo service redis-server start`. Cuidado ao chamar `wsl -- bash -c "..."` do Git Bash/PowerShell: `$VAR`, `(` e `/tmp` são expandidos ou convertidos antes de chegar ao WSL; prefira um script `.sh` e rode `wsl -d Ubuntu-22.04 -- bash /mnt/c/.../script.sh` pelo PowerShell.
 - Testes: `.\mvnw.cmd -q -B test`. Executar: `scripts\compilar.bat` e depois os demais `.bat` (ver `README.md`).
 - Diagramas: editar `docs/diagramas.md` (e o mesmo bloco em `docs/diagramas-explicados.md`) e rodar `python scripts/gerar_diagramas_html.py`.

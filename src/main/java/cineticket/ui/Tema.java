@@ -1,6 +1,8 @@
 package cineticket.ui;
 
 import java.awt.Color;
+import javax.swing.JComponent;
+import javax.swing.Painter;
 import javax.swing.UIManager;
 import javax.swing.UnsupportedLookAndFeelException;
 
@@ -44,11 +46,65 @@ final class Tema {
         UIManager.put("Table.alternateRowColor", new Color(0x262626));
         UIManager.put("Table.gridColor", new Color(0x3C3C3C));
         UIManager.put("TitledBorder.titleColor", TEXTO);
+        pintarControles();
         try {
             UIManager.setLookAndFeel("javax.swing.plaf.nimbus.NimbusLookAndFeel");
         } catch (ClassNotFoundException | InstantiationException | IllegalAccessException
                  | UnsupportedLookAndFeelException e) {
             System.out.println("Tema escuro indisponível, usando o padrão: " + e);
         }
+    }
+
+    static final Color BOTAO = new Color(0x3D4450);
+    static final Color BOTAO_SOBRE = new Color(0x4C566A);
+    static final Color BOTAO_PRESSIONADO = new Color(0x2A303A);
+    static final Color BOTAO_BORDA = new Color(0x8A94A6);
+
+    private static Painter<JComponent> fundo(Color cor) {
+        return (g, c, w, h) -> {
+            g.setColor(cor);
+            g.fillRoundRect(0, 0, w - 1, h - 1, 8, 8);
+            g.setColor(BOTAO_BORDA);
+            g.drawRoundRect(0, 0, w - 1, h - 1, 8, 8);
+        };
+    }
+
+    /**
+     * O Nimbus clareia a cor base nos botões (cinza-médio com texto claro, sem contraste).
+     * Por isso o fundo dos botões, cabeçalhos de tabela e combos é desenhado aqui, escuro, com texto branco.
+     */
+    private static void pintarControles() {
+        String[] estados = {"Enabled", "Focused", "Default", "Default+Focused"};
+        for (String tipo : new String[] {"Button", "ToggleButton"}) {
+            for (String e : estados) {
+                UIManager.put(tipo + "[" + e + "].backgroundPainter", fundo(BOTAO));
+            }
+            for (String e : new String[] {"MouseOver", "Focused+MouseOver", "Default+MouseOver", "Default+Focused+MouseOver"}) {
+                UIManager.put(tipo + "[" + e + "].backgroundPainter", fundo(BOTAO_SOBRE));
+            }
+            for (String e : new String[] {"Pressed", "Focused+Pressed", "Default+Pressed", "Default+Focused+Pressed"}) {
+                UIManager.put(tipo + "[" + e + "].backgroundPainter", fundo(BOTAO_PRESSIONADO));
+            }
+            for (String e : new String[] {"Enabled", "Focused", "Default", "Default+Focused", "MouseOver",
+                    "Pressed", "Focused+MouseOver", "Focused+Pressed", "Default+MouseOver", "Default+Pressed"}) {
+                UIManager.put(tipo + "[" + e + "].textForeground", Color.WHITE);
+            }
+        }
+        UIManager.put("ToggleButton[Selected].backgroundPainter", fundo(BOTAO_SOBRE));
+        UIManager.put("ToggleButton[Focused+Selected].backgroundPainter", fundo(BOTAO_SOBRE));
+        String cab = "TableHeader:\"TableHeader.renderer\"";
+        for (String e : new String[] {"Enabled", "Enabled+Focused", "MouseOver", "Pressed"}) {
+            UIManager.put(cab + "[" + e + "].backgroundPainter", fundo(BOTAO));
+        }
+        UIManager.put("ComboBox[Enabled].backgroundPainter", fundo(BOTAO));
+        UIManager.put("ComboBox[Focused].backgroundPainter", fundo(BOTAO));
+        UIManager.put("ComboBox[Focused+MouseOver].backgroundPainter", fundo(BOTAO_SOBRE));
+        UIManager.put("ComboBox[MouseOver].backgroundPainter", fundo(BOTAO_SOBRE));
+        UIManager.put("ComboBox[Pressed].backgroundPainter", fundo(BOTAO_PRESSIONADO));
+        UIManager.put("ComboBox[Enabled].textForeground", Color.WHITE);
+        UIManager.put("ComboBox:\"ComboBox.arrowButton\"[Enabled].backgroundPainter", fundo(BOTAO));
+        UIManager.put("ComboBox:\"ComboBox.arrowButton\"[MouseOver].backgroundPainter", fundo(BOTAO_SOBRE));
+        UIManager.put("ComboBox:\"ComboBox.arrowButton\"[Pressed].backgroundPainter", fundo(BOTAO_PRESSIONADO));
+        UIManager.put("ComboBox:\"ComboBox.arrowButton\"[Enabled].foreground", Color.WHITE);
     }
 }

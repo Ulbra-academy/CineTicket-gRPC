@@ -226,6 +226,44 @@ classDiagram
         class NameServiceResolver {
             extra
         }
+        class ClientMenu {
+            +executar()
+        }
+        class ResultadoReserva {
+            <<record>>
+        }
+        class VerificadorDeVendas {
+            +veredito()
+            +houveVendaDupla()
+        }
+        class NameServiceResolverProvider {
+            extra
+        }
+    }
+    namespace ui {
+        class CineTicketApp {
+            +main(args)
+            +criarJanela()
+        }
+        class GerenciadorCluster {
+            +iniciarPadrao()
+            +adicionarServidor()
+            +derrubar()
+            +alternarModo()
+            +encerrarTudo()
+        }
+        class ProcessoServidor {
+            +iniciar()
+            +enviar(comando)
+            +derrubar()
+        }
+        class PainelCluster
+        class PainelAssentos
+        class PainelConcorrencia
+        class PainelLog
+        class FiltroLog
+        class Tema
+        class Apoio
     }
     NameServiceServer --> NameServiceImpl
     NameServiceImpl --> ServerRegistry
@@ -241,6 +279,20 @@ classDiagram
     CinemaClient --> ConcurrencyTester
     LoadBalancer --> ServerConnection
     AutoBalancedClient --> NameServiceResolver
+    CinemaClient --> ClientMenu
+    ConcurrencyTester --> ResultadoReserva
+    VerificadorDeVendas --> ResultadoReserva
+    NameServiceResolverProvider --> NameServiceResolver
+    CineTicketApp --> GerenciadorCluster
+    CineTicketApp --> PainelCluster
+    CineTicketApp --> PainelAssentos
+    CineTicketApp --> PainelConcorrencia
+    CineTicketApp --> PainelLog
+    GerenciadorCluster --> ProcessoServidor
+    GerenciadorCluster --> LoadBalancer
+    PainelConcorrencia --> ConcurrencyTester
+    PainelConcorrencia --> VerificadorDeVendas
+    PainelLog --> FiltroLog
 ```
 
 ## 8. Zona crítica no cluster: estado central com `SET NX` atômico
@@ -266,4 +318,37 @@ flowchart LR
     B -- "zona crítica" --> LUA
     A -. "modo local: HashMap próprio<br/>(synchronized só nesta JVM)" .-> LA[("memória do A")]
     B -. "modo local: HashMap próprio<br/>(synchronized só nesta JVM)" .-> LB[("memória do B")]
+```
+
+## 9. Interface gráfica: quem sobe e controla o cluster
+
+```mermaid
+flowchart LR
+    subgraph UI["CineTicketApp (Swing, tema escuro)"]
+        PC["PainelCluster<br/>off · on · lento · normal · sair<br/>Derrubar · Reiniciar · Adicionar"]
+        PA["PainelAssentos<br/>grade A1..E8"]
+        PCO["PainelConcorrencia<br/>Disparar · Limpar resultados"]
+        PL["PainelLog<br/>FiltroLog"]
+        GC["GerenciadorCluster<br/>dono dos processos"]
+        PC --> GC
+        PA --> GC
+        PCO --> GC
+    end
+
+    subgraph PROC["Processos filhos (ProcessoServidor)"]
+        N["NameServiceServer :50050"]
+        S1["CinemaServer :50051"]
+        S2["CinemaServer :50052"]
+    end
+
+    REDIS[("Redis :6379<br/>modo --redis")]
+
+    GC -- "inicia / derruba / stdin: comandos do ServerConsole" --> N
+    GC -- "inicia / derruba / stdin" --> S1
+    GC -- "inicia / derruba / stdin" --> S2
+    GC -- "LoadBalancer + ServerConnection (gRPC)" --> S1
+    GC -- "LoadBalancer + ServerConnection (gRPC)" --> S2
+    S1 -.-> REDIS
+    S2 -.-> REDIS
+    N -. "stdout dos filhos" .-> PL
 ```

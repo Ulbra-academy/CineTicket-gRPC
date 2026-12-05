@@ -49,6 +49,7 @@ public class PainelCluster extends JPanel {
         novaPorta.setName("novaPorta");
         novaPorta.setEditor(new JSpinner.NumberEditor(novaPorta, "#"));
         grade.setName("servidores");
+        Apoio.cabecalhoEscuro(grade);
         grade.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         grade.getSelectionModel().addListSelectionListener(e -> mostrarSelecao());
         modo.setSelectedIndex(cluster.modoRedis() ? 1 : 0);
@@ -59,6 +60,7 @@ public class PainelCluster extends JPanel {
             acoes.add(Apoio.botao(comando, e -> enviar(comando)));
         }
         acoes.add(Apoio.botao("Derrubar", e -> derrubar()));
+        acoes.add(Apoio.botao("Reiniciar", e -> reiniciar()));
 
         JPanel topo = Apoio.pilha(
                 Apoio.linha(new JLabel("Modo:"), modo, Apoio.botao("Aplicar modo", e -> aplicarModo()), redis),
@@ -172,6 +174,24 @@ public class PainelCluster extends JPanel {
             cluster.derrubar(porta);
             return null;
         }, x -> System.out.println("[" + porta + "] derrubado sem aviso (destroyForcibly)"));
+    }
+
+    /** Sobe de novo o servidor selecionado, se o processo estiver parado (depois de Derrubar ou sair). */
+    private void reiniciar() {
+        Integer porta = portaSelecionada();
+        if (porta == null) {
+            System.out.println("Selecione um servidor na tabela.");
+            return;
+        }
+        Apoio.executar(() -> {
+            if (cluster.viva(porta)) {
+                return false;
+            }
+            cluster.adicionarServidor(porta);
+            return true;
+        }, reiniciou -> System.out.println(reiniciou
+                ? "[" + porta + "] reiniciado"
+                : "[" + porta + "] já está rodando, nada a reiniciar"));
     }
 
     private void adicionar() {
